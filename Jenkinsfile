@@ -7,7 +7,7 @@ pipeline {
     REPO_NAME = 'LoginJWTBackend'
     ENV_NAME = "${REPO_NAME}-env"
     ZIP_FILE = "${REPO_NAME}-${BUILD_NUMBER}.zip"
-    BUCKET_NAME = 'tu-bucket-deploy' // ⚠️ Cambia a tu bucket real
+    BUCKET_NAME = 'autismoamigo-deploy-vayo11' // ⚠️ Cambia a tu bucket real
     STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2' 
     VERSION_LABEL = "v-${BUILD_NUMBER}"
   }
@@ -15,7 +15,7 @@ pipeline {
   stages {
     stage('Clonar Repositorio') {
       steps {
-        git credentialsId: 'github-creds-id', url: "https://github.com/tuUsuario/${REPO_NAME}.git"
+        git credentialsId: 'github-token-id', url: "https://github.com/vayo11/${REPO_NAME}.git"
       }
     }
 
@@ -42,7 +42,7 @@ pipeline {
 
     stage('Subir a S3') {
       steps {
-        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-creds-id']]) {
+        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
           sh "aws s3 cp ${ZIP_FILE} s3://${BUCKET_NAME}/${REPO_NAME}/${ZIP_FILE}"
         }
       }
@@ -50,7 +50,7 @@ pipeline {
 
     stage('Crear entorno si no existe') {
       steps {
-        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-creds-id']]) {
+        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
           sh """
             ENV_EXISTS=$(aws elasticbeanstalk describe-environments --application-name ${APP_NAME} --environment-names ${ENV_NAME} --query "Environments[0].EnvironmentName" --output text 2>/dev/null || echo "null")
             if [ "$ENV_EXISTS" = "null" ]; then
@@ -72,7 +72,7 @@ pipeline {
 
     stage('Crear versión y actualizar') {
       steps {
-        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-creds-id']]) {
+        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
           sh """
             aws elasticbeanstalk create-application-version \\
               --application-name ${APP_NAME} \\
