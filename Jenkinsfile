@@ -7,7 +7,7 @@ pipeline {
     REPO_NAME = 'LoginJWTBackend'
     ENV_NAME = "${REPO_NAME}-env"
     ZIP_FILE = "${REPO_NAME}-${BUILD_NUMBER}.zip"
-    BUCKET_NAME = 'autismoamigo-deploy-vayo11' // ⚠️ Cambia a tu bucket real
+    BUCKET_NAME = 'autismoamigo-deploy-vayo11' 
     STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2' 
     VERSION_LABEL = "v-${BUILD_NUMBER}"
   }
@@ -18,7 +18,6 @@ pipeline {
         git credentialsId: 'github-token-id', url: "https://github.com/vayo11/${REPO_NAME}.git"
       }
     }
-
     stage('Instalar Dependencias') {
       steps {
         sh 'npm install' // ⚠️ Usa 'pip install -r requirements.txt' si es Python
