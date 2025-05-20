@@ -10,32 +10,26 @@ pipeline {
     BUCKET_NAME = 'autismoamigo-deploy-vayo11'
     STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2'
     VERSION_LABEL = "v-${BUILD_NUMBER}"
+    // Añade variable para rama
+    GIT_BRANCH = 'main' // Cambia si usas otra rama
   }
 
   stages {
-    stage('Verificar Configuración') {
-      steps {
-        sh """
-          echo '--- CONFIGURACIÓN ---'
-          echo "AWS_REGION: ${AWS_REGION}"
-          echo "APP_NAME: ${APP_NAME}"
-          echo "REPO_NAME: ${REPO_NAME}"
-          echo "ZIP_FILE: ${ZIP_FILE}"
-          echo "BUCKET_NAME: ${BUCKET_NAME}"
-          echo "--- CREDENCIALES ---"
-          aws sts get-caller-identity || echo 'Error AWS credentials'
-        """
-      }
-    }
-
     stage('Clonar Repositorio') {
       steps {
         script {
           try {
-            git credentialsId: 'github-token-id', 
-                url: "https://github.com/vayo11/${REPO_NAME}.git",
-                branch: 'main'
-            sh 'ls -la' // Verificar contenido del repo
+            checkout([
+              $class: 'GitSCM',
+              branches: [[name: "${env.GIT_BRANCH}"]],
+              extensions: [],
+              userRemoteConfigs: [[
+                credentialsId: 'github-token-id',
+                url: "https://github.com/vayo11/${REPO_NAME}.git"
+              ]]
+            ])
+            sh 'git branch -a' // Verifica las ramas disponibles
+            sh 'ls -la'
           } catch(e) {
             error "Error al clonar: ${e}"
           }
