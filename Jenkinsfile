@@ -16,7 +16,6 @@ pipeline {
     stage('Preparar Entorno') {
       steps {
         script {
-          // Forzar eliminación de workspace existente
           deleteDir()
         }
       }
@@ -26,19 +25,17 @@ pipeline {
       steps {
         script {
           try {
-            // Método alternativo usando checkout directo
-            checkout scm: [
+            checkout([
               $class: 'GitSCM',
-              branches: [[name: '*/main']], // <- Especificación explícita
+              branches: [[name: '*/main']],
               doGenerateSubmoduleConfigurations: false,
               extensions: [],
-              submoduleCfg: [],
               userRemoteConfigs: [[
                 credentialsId: 'github-token-id',
                 url: "https://github.com/vayo11/${REPO_NAME}.git"
               ]]
-            ]
-            sh 'git branch -a' // Verificación
+            ])
+            sh 'git branch -a'
           } catch(e) {
             error "Error al clonar repositorio: ${e}"
           }
@@ -48,13 +45,13 @@ pipeline {
 
     stage('Instalar Dependencias') {
       steps {
-        sh 'npm install' // ⚠️ Usa 'pip install -r requirements.txt' si es Python
+        sh 'npm install'
       }
     }
 
     stage('Build (opcional)') {
       when {
-        expression { env.REPO_NAME == 'AutismoAmigo' } // solo para React
+        expression { env.REPO_NAME == 'AutismoAmigo' }
       }
       steps {
         sh 'npm run build'
@@ -78,21 +75,21 @@ pipeline {
     stage('Crear entorno si no existe') {
       steps {
         withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
-          sh """
-            ENV_EXISTS=$(aws elasticbeanstalk describe-environments --application-name ${APP_NAME} --environment-names ${ENV_NAME} --query "Environments[0].EnvironmentName" --output text 2>/dev/null || echo "null")
+          sh '''#!/bin/bash
+            ENV_EXISTS=$(aws elasticbeanstalk describe-environments --application-name ''' + APP_NAME + ''' --environment-names ''' + ENV_NAME + ''' --query "Environments[0].EnvironmentName" --output text 2>/dev/null || echo "null")
             if [ "$ENV_EXISTS" = "null" ]; then
-              echo "Creando entorno ${ENV_NAME}"
+              echo "Creando entorno ''' + ENV_NAME + '''"
               aws elasticbeanstalk create-environment \\
-                --application-name ${APP_NAME} \\
-                --environment-name ${ENV_NAME} \\
-                --solution-stack-name "${STACK_NAME}" \\
-                --version-label ${VERSION_LABEL} \\
-                --source-bundle S3Bucket=${BUCKET_NAME},S3Key=${REPO_NAME}/${ZIP_FILE} \\
+                --application-name ''' + APP_NAME + ''' \\
+                --environment-name ''' + ENV_NAME + ''' \\
+                --solution-stack-name "''' + STACK_NAME + '''" \\
+                --version-label ''' + VERSION_LABEL + ''' \\
+                --source-bundle S3Bucket=''' + BUCKET_NAME + ''',S3Key=''' + REPO_NAME + '''/''' + ZIP_FILE + ''' \\
                 --option-settings Namespace=aws:elasticbeanstalk:application:environment,OptionName=NODE_ENV,Value=production
             else
-              echo "Entorno ${ENV_NAME} ya existe"
+              echo "Entorno ''' + ENV_NAME + ''' ya existe"
             fi
-          """
+          '''
         }
       }
     }
@@ -100,21 +97,22 @@ pipeline {
     stage('Crear versión y actualizar') {
       steps {
         withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
-          sh """
+          sh '''#!/bin/bash
             aws elasticbeanstalk create-application-version \\
-              --application-name ${APP_NAME} \\
-              --version-label ${VERSION_LABEL} \\
-              --source-bundle S3Bucket=${BUCKET_NAME},S3Key=${REPO_NAME}/${ZIP_FILE}
+              --application-name ''' + APP_NAME + ''' \\
+              --version-label ''' + VERSION_LABEL + ''' \\
+              --source-bundle S3Bucket=''' + BUCKET_NAME + ''',S3Key=''' + REPO_NAME + '''/''' + ZIP_FILE + '''
 
             aws elasticbeanstalk update-environment \\
-              --environment-name ${ENV_NAME} \\
-              --version-label ${VERSION_LABEL}
-          """
+              --environment-name ''' + ENV_NAME + ''' \\
+              --version-label ''' + VERSION_LABEL + '''
+          '''
         }
       }
     }
   }
-    post {
+
+  post {
     always {
       archiveArtifacts artifacts: "*.zip", onlyIfSuccessful: false
       cleanWs()
