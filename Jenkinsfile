@@ -10,8 +10,7 @@ pipeline {
     BUCKET_NAME = 'autismoamigo-deploy-vayo11'
     STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2'
     VERSION_LABEL = "v-${BUILD_NUMBER}"
-    // Añade Node.js al PATH si está instalado globalmente
-    PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${env.HOME}/.nvm/versions/node/v18.x/bin"
+    PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/lib/jenkins/.nvm/versions/node/v18.x/bin"
   }
 
   stages {
@@ -25,23 +24,36 @@ pipeline {
       steps {
         script {
           try {
-            // Verifica si Node.js está instalado
-            def nodeVersion = sh(script: 'node --version || echo "not_installed"', returnStd: true).trim()
-            def npmVersion = sh(script: 'npm --version || echo "not_installed"', returnStd: true).trim()
+            // Primero verifica si el comando node existe
+            def nodeCheck = sh(script: 'command -v node || echo "not_installed"', returnStd: true).trim()
             
-            if (nodeVersion == "not_installed" || npmVersion == "not_installed") {
-              error "Node.js no está instalado. Por favor instala Node.js 18.x en el agente Jenkins"
+            if (nodeCheck == "not_installed") {
+              error """
+              Node.js no está instalado en el agente Jenkins.
+              Por favor instala Node.js 18.x en el servidor con:
+              1. curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.5/install.sh | bash
+              2. source ~/.bashrc
+              3. nvm install 18
+              4. sudo ln -s "\$(which node)" /usr/bin/node
+              5. sudo ln -s "\$(which npm)" /usr/bin/npm
+              """
             }
             
-            echo "Versión de Node: ${nodeVersion}"
-            echo "Versión de NPM: ${npmVersion}"
+            // Si pasa la verificación anterior, obtenemos versiones
+            def nodeVersion = sh(script: 'node --version', returnStd: true).trim()
+            def npmVersion = sh(script: 'npm --version', returnStd: true).trim()
+            
+            echo "=== Versiones instaladas ==="
+            echo "Node.js: ${nodeVersion}"
+            echo "NPM: ${npmVersion}"
           } catch(e) {
-            error "Error al verificar Node.js: ${e}"
+            error "Error verificando Node.js: ${e.getMessage()}"
           }
         }
       }
     }
 
+    // Resto de tus stages permanecen igual...
     stage('Clonar Repositorio') {
       steps {
         checkout([
@@ -62,7 +74,6 @@ pipeline {
       }
     }
 
-    // Resto de tus stages permanecen igual...
     stage('Empaquetar ZIP') {
       steps {
         sh "zip -r ${ZIP_FILE} * .[^.]*"
