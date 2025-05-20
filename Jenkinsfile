@@ -1,25 +1,44 @@
 pipeline {
   agent any
 
-  tools {
-    nodejs 'NodeJS' // Nombre de la instalación Node.js configurada en Jenkins
-  }
-
   environment {
     AWS_REGION = 'us-east-1'
     APP_NAME = 'autismoamigo-api-dev'
     REPO_NAME = 'LoginJWTBackend'
     ENV_NAME = "${REPO_NAME}-env"
     ZIP_FILE = "${REPO_NAME}-${BUILD_NUMBER}.zip"
-    BUCKET_NAME = 'autismoamigo-deploy-vayo11' 
+    BUCKET_NAME = 'autismoamigo-deploy-vayo11'
     STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2'
     VERSION_LABEL = "v-${BUILD_NUMBER}"
+    // Añade Node.js al PATH si está instalado globalmente
+    PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${env.HOME}/.nvm/versions/node/v18.x/bin"
   }
 
   stages {
     stage('Preparar Entorno') {
       steps {
         deleteDir()
+      }
+    }
+
+    stage('Verificar Node.js') {
+      steps {
+        script {
+          try {
+            // Verifica si Node.js está instalado
+            def nodeVersion = sh(script: 'node --version || echo "not_installed"', returnStd: true).trim()
+            def npmVersion = sh(script: 'npm --version || echo "not_installed"', returnStd: true).trim()
+            
+            if (nodeVersion == "not_installed" || npmVersion == "not_installed") {
+              error "Node.js no está instalado. Por favor instala Node.js 18.x en el agente Jenkins"
+            }
+            
+            echo "Versión de Node: ${nodeVersion}"
+            echo "Versión de NPM: ${npmVersion}"
+          } catch(e) {
+            error "Error al verificar Node.js: ${e}"
+          }
+        }
       }
     }
 
@@ -37,18 +56,13 @@ pipeline {
       }
     }
 
-    stage('Verificar Node.js') {
-      steps {
-        sh 'node --version && npm --version'
-      }
-    }
-
     stage('Instalar Dependencias') {
       steps {
         sh 'npm install'
       }
     }
 
+    // Resto de tus stages permanecen igual...
     stage('Empaquetar ZIP') {
       steps {
         sh "zip -r ${ZIP_FILE} * .[^.]*"
@@ -103,16 +117,13 @@ pipeline {
     }
   }
 
- post {
+  post {
     always {
       archiveArtifacts artifacts: "*.zip", onlyIfSuccessful: false
       cleanWs()
     }
     failure {
-      // Comentado hasta que instales el plugin de Slack
-      // slackSend channel: '#notificaciones',
-      //           message: "Falló el pipeline ${env.JOB_NAME} #${env.BUILD_NUMBER}"
-      echo "Pipeline falló - Notificación de Slack desactivada"
+      echo "Pipeline falló - Revisar logs para más detalles"
     }
   }
 }
