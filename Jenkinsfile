@@ -7,31 +7,40 @@ pipeline {
     REPO_NAME = 'LoginJWTBackend'
     ENV_NAME = "${REPO_NAME}-env"
     ZIP_FILE = "${REPO_NAME}-${BUILD_NUMBER}.zip"
-    BUCKET_NAME = 'autismoamigo-deploy-vayo11'
+    BUCKET_NAME = 'autismoamigo-deploy-vayo11' 
     STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2'
     VERSION_LABEL = "v-${BUILD_NUMBER}"
-    // Añade variable para rama
-    GIT_BRANCH = 'main' // Cambia si usas otra rama
   }
 
   stages {
+    stage('Preparar Entorno') {
+      steps {
+        script {
+          // Forzar eliminación de workspace existente
+          deleteDir()
+        }
+      }
+    }
+
     stage('Clonar Repositorio') {
       steps {
         script {
           try {
-            checkout([
+            // Método alternativo usando checkout directo
+            checkout scm: [
               $class: 'GitSCM',
-              branches: [[name: "${env.GIT_BRANCH}"]],
+              branches: [[name: '*/main']], // <- Especificación explícita
+              doGenerateSubmoduleConfigurations: false,
               extensions: [],
+              submoduleCfg: [],
               userRemoteConfigs: [[
                 credentialsId: 'github-token-id',
                 url: "https://github.com/vayo11/${REPO_NAME}.git"
               ]]
-            ])
-            sh 'git branch -a' // Verifica las ramas disponibles
-            sh 'ls -la'
+            ]
+            sh 'git branch -a' // Verificación
           } catch(e) {
-            error "Error al clonar: ${e}"
+            error "Error al clonar repositorio: ${e}"
           }
         }
       }
