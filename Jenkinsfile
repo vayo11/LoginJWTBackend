@@ -10,7 +10,8 @@ pipeline {
     BUCKET_NAME = 'autismoamigo-deploy-vayo11'
     STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2'
     VERSION_LABEL = "v-${BUILD_NUMBER}"
-    PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/lib/jenkins/.nvm/versions/node/v18.x/bin"
+    // Asegúrate de incluir todas las rutas posibles
+    PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/ec2-user/.nvm/versions/node/v18.x/bin"
   }
 
   stages {
@@ -24,28 +25,33 @@ pipeline {
       steps {
         script {
           try {
-            // Primero verifica si el comando node existe
-            def nodeCheck = sh(script: 'command -v node || echo "not_installed"', returnStd: true).trim()
+            // Método más robusto para verificar Node.js
+            def nodeCheck = sh(returnStd: true, script: '''
+              if command -v node >/dev/null 2>&1; then
+                echo "installed"
+              else
+                echo "not_installed"
+              fi
+            ''').trim()
             
             if (nodeCheck == "not_installed") {
               error """
-              Node.js no está instalado en el agente Jenkins.
-              Por favor instala Node.js 18.x en el servidor con:
-              1. curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.5/install.sh | bash
-              2. source ~/.bashrc
-              3. nvm install 18
-              4. sudo ln -s "\$(which node)" /usr/bin/node
-              5. sudo ln -s "\$(which npm)" /usr/bin/npm
+              [ERROR] Node.js no está disponible para el usuario Jenkins
+              
+              Solución requerida en el servidor:
+              1. Conéctate via SSH
+              2. Ejecuta estos comandos:
+                 sudo ln -sf /home/ec2-user/.nvm/versions/node/v18.x/bin/node /usr/local/bin/node
+                 sudo ln -sf /home/ec2-user/.nvm/versions/node/v18.x/bin/npm /usr/local/bin/npm
+                 sudo chmod 755 /usr/local/bin/node
+                 sudo chmod 755 /usr/local/bin/npm
+              3. Verifica con: sudo -u jenkins node --version
               """
             }
             
-            // Si pasa la verificación anterior, obtenemos versiones
-            def nodeVersion = sh(script: 'node --version', returnStd: true).trim()
-            def npmVersion = sh(script: 'npm --version', returnStd: true).trim()
-            
-            echo "=== Versiones instaladas ==="
-            echo "Node.js: ${nodeVersion}"
-            echo "NPM: ${npmVersion}"
+            // Obtener versiones
+            def versions = sh(returnStd: true, script: 'node --version && npm --version').trim()
+            echo "Versiones instaladas:\n${versions}"
           } catch(e) {
             error "Error verificando Node.js: ${e.getMessage()}"
           }
