@@ -7,16 +7,42 @@ pipeline {
     REPO_NAME = 'LoginJWTBackend'
     ENV_NAME = "${REPO_NAME}-env"
     ZIP_FILE = "${REPO_NAME}-${BUILD_NUMBER}.zip"
-    BUCKET_NAME = 'autismoamigo-deploy-vayo11' 
-    STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2' 
+    BUCKET_NAME = 'autismoamigo-deploy-vayo11'
+    STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2'
     VERSION_LABEL = "v-${BUILD_NUMBER}"
   }
+
   stages {
-    stage('Clonar Repositorio') {
+    stage('Verificar Configuración') {
       steps {
-        git credentialsId: 'github-token-id', url: "https://github.com/vayo11/${REPO_NAME}.git"
+        sh """
+          echo '--- CONFIGURACIÓN ---'
+          echo "AWS_REGION: ${AWS_REGION}"
+          echo "APP_NAME: ${APP_NAME}"
+          echo "REPO_NAME: ${REPO_NAME}"
+          echo "ZIP_FILE: ${ZIP_FILE}"
+          echo "BUCKET_NAME: ${BUCKET_NAME}"
+          echo "--- CREDENCIALES ---"
+          aws sts get-caller-identity || echo 'Error AWS credentials'
+        """
       }
     }
+
+    stage('Clonar Repositorio') {
+      steps {
+        script {
+          try {
+            git credentialsId: 'github-token-id', 
+                url: "https://github.com/vayo11/${REPO_NAME}.git",
+                branch: 'main'
+            sh 'ls -la' // Verificar contenido del repo
+          } catch(e) {
+            error "Error al clonar: ${e}"
+          }
+        }
+      }
+    }
+
     stage('Instalar Dependencias') {
       steps {
         sh 'npm install' // ⚠️ Usa 'pip install -r requirements.txt' si es Python
@@ -83,6 +109,16 @@ pipeline {
           """
         }
       }
+    }
+  }
+    post {
+    always {
+      archiveArtifacts artifacts: "*.zip", onlyIfSuccessful: false
+      cleanWs()
+    }
+    failure {
+      slackSend channel: '#notificaciones',
+                message: "Falló el pipeline ${env.JOB_NAME} #${env.BUILD_NUMBER}"
     }
   }
 }
