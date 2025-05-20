@@ -1,143 +1,97 @@
 pipeline {
-  agent any
+    agent any
 
-  environment {
-    AWS_REGION    = 'us-east-1'
-    APP_NAME      = 'autismoamigo-api-dev'
-    REPO_NAME     = 'LoginJWTBackend'
-    ENV_NAME      = "${REPO_NAME}-env"
-    ARCHIVE_NAME  = "${REPO_NAME}-${BUILD_NUMBER}.tar.gz"
-    BUCKET_NAME   = 'autismoamigo-deploy-vayo11'
-    STACK_NAME    = 'Node.js 18 running on 64bit Amazon Linux 2'
-    VERSION_LABEL = "v-${BUILD_NUMBER}"
-    PATH          = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/ec2-user/.nvm/versions/node/v18.x/bin"
-  }
-
-  stages {
-
-    stage('Limpiar Workspace') {
-      steps {
-        deleteDir()
-      }
+    environment {
+        AWS_REGION = 'us-east-1'
+        S3_BUCKET = 'autismoamigo-backend-deploy'
+        APP_NAME = 'loginjwtbackend'
+        PACKAGE_NAME = "LoginJWTBackend-${BUILD_NUMBER}.tar.gz"
     }
 
-    stage('Verificar Node.js') {
-      steps {
-        script {
-          def nodeCheck = sh(script: 'command -v node || echo "not_installed"', returnStdout: true).trim()
-          if (nodeCheck == "not_installed") {
-            error """
-            [ERROR] Node.js no está disponible para Jenkins.
-
-            Corre esto en tu instancia EC2:
-            sudo ln -sf /home/ec2-user/.nvm/versions/node/v18.x/bin/node /usr/local/bin/node
-            sudo ln -sf /home/ec2-user/.nvm/versions/node/v18.x/bin/npm /usr/local/bin/npm
-            sudo chmod 755 /usr/local/bin/node
-            sudo chmod 755 /usr/local/bin/npm
-            sudo -u jenkins node -v
-            """
-          }
-
-          def versions = sh(script: 'node -v && npm -v', returnStdout: true).trim()
-          echo "Versiones instaladas:\n${versions}"
+    stages {
+        stage('Limpiar Workspace') {
+            steps {
+                deleteDir()
+            }
         }
-      }
-    }
 
-    stage('Clonar Repositorio') {
-      steps {
-        checkout([
-          $class: 'GitSCM',
-          branches: [[name: '*/main']],
-          userRemoteConfigs: [[
-            url: "https://github.com/vayo11/${REPO_NAME}.git",
-            credentialsId: 'github-token-id'
-          ]]
-        ])
-      }
-    }
-
-    stage('Instalar Dependencias') {
-      steps {
-        sh 'npm install'
-      }
-    }
-
-    stage('Empaquetar Código en tar.gz') {
-      steps {
-        sh """
-          tar --exclude='*.tar.gz' --exclude='.git' -czf ${ARCHIVE_NAME} .
-        """
-      }
-    }
-
-    stage('Subir a S3') {
-      steps {
-        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
-          sh """
-            set -e
-            aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME}
-          """
+        stage('Verificar Node.js') {
+            steps {
+                script {
+                    sh 'command -v node'
+                    sh 'node -v'
+                    sh 'npm -v'
+                    echo "✔️ Node.js y npm están instalados"
+                }
+            }
         }
-      }
-    }
 
-    stage('Crear entorno si no existe') {
-      steps {
-        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
-          sh """
-            set -e
-            ENV_EXISTS=\$(aws elasticbeanstalk describe-environments \
-              --application-name "${APP_NAME}" \
-              --environment-names "${ENV_NAME}" \
-              --query "Environments[0].EnvironmentName" --output text 2>/dev/null || echo "null")
-
-            if [ "\$ENV_EXISTS" = "null" ]; then
-              echo "🟢 Creando entorno ${ENV_NAME}"
-              aws elasticbeanstalk create-environment \\
-                --application-name "${APP_NAME}" \\
-                --environment-name "${ENV_NAME}" \\
-                --solution-stack-name "${STACK_NAME}" \\
-                --version-label "${VERSION_LABEL}" \\
-                --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}" \\
-                --option-settings Namespace=aws:elasticbeanstalk:application:environment,OptionName=NODE_ENV,Value=production
-            else
-              echo "⚠️ El entorno ${ENV_NAME} ya existe"
-            fi
-          """
+        stage('Clonar Repositorio') {
+            steps {
+                checkout([$class: 'GitSCM',
+                    branches: [[name: '*/main']],
+                    userRemoteConfigs: [[
+                        url: 'https://github.com/vayo11/LoginJWTBackend.git',
+                        credentialsId: 'github-token-id'
+                    ]]
+                ])
+            }
         }
-      }
-    }
 
-    stage('Crear versión y desplegar') {
-      steps {
-        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
-          sh """
-            set -e
-            aws elasticbeanstalk create-application-version \\
-              --application-name "${APP_NAME}" \\
-              --version-label "${VERSION_LABEL}" \\
-              --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
-
-            aws elasticbeanstalk update-environment \\
-              --environment-name "${ENV_NAME}" \\
-              --version-label "${VERSION_LABEL}"
-          """
+        stage('Instalar Dependencias') {
+            steps {
+                sh 'npm install'
+            }
         }
-      }
-    }
-  }
 
-  post {
-    always {
-      archiveArtifacts artifacts: '*.tar.gz', onlyIfSuccessful: false
-      cleanWs()
+        stage('Empaquetar Código en tar.gz') {
+            steps {
+                script {
+                    sh """
+                        tar --exclude=*.tar.gz --exclude=.git -czf ${PACKAGE_NAME} . || true
+                        ls -lh ${PACKAGE_NAME}
+                    """
+                }
+            }
+        }
+
+        stage('Subir a S3') {
+            steps {
+                script {
+                    def exists = fileExists("${PACKAGE_NAME}")
+                    if (!exists) {
+                        error "❌ Archivo ${PACKAGE_NAME} no fue generado correctamente"
+                    }
+
+                    sh """
+                        aws s3 cp ${PACKAGE_NAME} s3://${S3_BUCKET}/${APP_NAME}/${PACKAGE_NAME} --region ${AWS_REGION}
+                    """
+                }
+            }
+        }
+
+        stage('Crear entorno si no existe') {
+            steps {
+                echo "🔧 Aquí iría la lógica para crear entorno en Elastic Beanstalk, si aplica"
+            }
+        }
+
+        stage('Crear versión y desplegar') {
+            steps {
+                echo "🚀 Aquí iría la lógica para crear versión en EB y desplegar usando AWS CLI"
+            }
+        }
     }
-    failure {
-      echo "❌ Pipeline falló - revisar los logs"
+
+    post {
+        success {
+            echo '✅ Pipeline finalizado correctamente'
+        }
+        failure {
+            echo '❌ Pipeline falló - revisar los logs'
+        }
+        always {
+            cleanWs()
+        }
     }
-    success {
-      echo "✅ Despliegue exitoso en Elastic Beanstalk"
-    }
-  }
 }
