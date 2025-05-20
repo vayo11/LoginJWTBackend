@@ -133,7 +133,6 @@ pipeline {
       }
     }
   }
-
   post {
     always {
       archiveArtifacts artifacts: "*.zip", onlyIfSuccessful: false
