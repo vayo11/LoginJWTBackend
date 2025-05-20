@@ -2,20 +2,20 @@ pipeline {
   agent any
 
   environment {
-    AWS_REGION = 'us-east-1'
-    APP_NAME = 'autismoamigo-api-dev'
-    REPO_NAME = 'LoginJWTBackend'
-    ENV_NAME = "${REPO_NAME}-env"
-    ZIP_FILE = "${REPO_NAME}-${BUILD_NUMBER}.zip"
-    BUCKET_NAME = 'autismoamigo-deploy-vayo11'
-    STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2'
+    AWS_REGION    = 'us-east-1'
+    APP_NAME      = 'autismoamigo-api-dev'
+    REPO_NAME     = 'LoginJWTBackend'
+    ENV_NAME      = "${REPO_NAME}-env"
+    ARCHIVE_NAME  = "${REPO_NAME}-${BUILD_NUMBER}.tar.gz"
+    BUCKET_NAME   = 'autismoamigo-deploy-vayo11'
+    STACK_NAME    = 'Node.js 18 running on 64bit Amazon Linux 2'
     VERSION_LABEL = "v-${BUILD_NUMBER}"
-    PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/ec2-user/.nvm/versions/node/v18.x/bin"
+    PATH          = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/ec2-user/.nvm/versions/node/v18.x/bin"
   }
 
   stages {
 
-    stage('Preparar Entorno') {
+    stage('Limpiar Workspace') {
       steps {
         deleteDir()
       }
@@ -24,27 +24,17 @@ pipeline {
     stage('Verificar Node.js') {
       steps {
         script {
-          def nodeCheck = sh(script: '''
-            if command -v node >/dev/null 2>&1; then
-              echo "installed"
-            else
-              echo "not_installed"
-            fi
-          ''', returnStdout: true).trim()
-
+          def nodeCheck = sh(script: 'command -v node || echo "not_installed"', returnStdout: true).trim()
           if (nodeCheck == "not_installed") {
             error """
-            [ERROR] Node.js no está disponible para el usuario Jenkins
+            [ERROR] Node.js no está disponible para Jenkins.
 
-            Solución requerida en el servidor:
-            1. Conéctate via SSH
-            2. Ejecuta:
-               sudo ln -sf /home/ec2-user/.nvm/versions/node/v18.x/bin/node /usr/local/bin/node
-               sudo ln -sf /home/ec2-user/.nvm/versions/node/v18.x/bin/npm /usr/local/bin/npm
-               sudo chmod 755 /usr/local/bin/node
-               sudo chmod 755 /usr/local/bin/npm
-            3. Verifica con:
-               sudo -u jenkins node -v
+            Corre esto en tu instancia EC2:
+            sudo ln -sf /home/ec2-user/.nvm/versions/node/v18.x/bin/node /usr/local/bin/node
+            sudo ln -sf /home/ec2-user/.nvm/versions/node/v18.x/bin/npm /usr/local/bin/npm
+            sudo chmod 755 /usr/local/bin/node
+            sudo chmod 755 /usr/local/bin/npm
+            sudo -u jenkins node -v
             """
           }
 
@@ -73,16 +63,21 @@ pipeline {
       }
     }
 
-    stage('Empaquetar ZIP') {
+    stage('Empaquetar Código en tar.gz') {
       steps {
-        sh "zip -r ${ZIP_FILE} * .[^.]*"
+        sh """
+          tar --exclude='*.tar.gz' --exclude='.git' -czf ${ARCHIVE_NAME} .
+        """
       }
     }
 
     stage('Subir a S3') {
       steps {
         withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
-          sh "aws s3 cp ${ZIP_FILE} s3://${BUCKET_NAME}/${REPO_NAME}/${ZIP_FILE}"
+          sh """
+            set -e
+            aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME}
+          """
         }
       }
     }
@@ -90,38 +85,44 @@ pipeline {
     stage('Crear entorno si no existe') {
       steps {
         withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
-          sh '''
-            ENV_EXISTS=$(aws elasticbeanstalk describe-environments --application-name "$APP_NAME" --environment-names "$ENV_NAME" --query "Environments[0].EnvironmentName" --output text 2>/dev/null || echo "null")
-            if [ "$ENV_EXISTS" = "null" ]; then
-              echo "Creando entorno $ENV_NAME"
-              aws elasticbeanstalk create-environment \
-                --application-name "$APP_NAME" \
-                --environment-name "$ENV_NAME" \
-                --solution-stack-name "$STACK_NAME" \
-                --version-label "$VERSION_LABEL" \
-                --source-bundle S3Bucket="$BUCKET_NAME",S3Key="$REPO_NAME/$ZIP_FILE" \
+          sh """
+            set -e
+            ENV_EXISTS=\$(aws elasticbeanstalk describe-environments \
+              --application-name "${APP_NAME}" \
+              --environment-names "${ENV_NAME}" \
+              --query "Environments[0].EnvironmentName" --output text 2>/dev/null || echo "null")
+
+            if [ "\$ENV_EXISTS" = "null" ]; then
+              echo "🟢 Creando entorno ${ENV_NAME}"
+              aws elasticbeanstalk create-environment \\
+                --application-name "${APP_NAME}" \\
+                --environment-name "${ENV_NAME}" \\
+                --solution-stack-name "${STACK_NAME}" \\
+                --version-label "${VERSION_LABEL}" \\
+                --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}" \\
                 --option-settings Namespace=aws:elasticbeanstalk:application:environment,OptionName=NODE_ENV,Value=production
             else
-              echo "Entorno $ENV_NAME ya existe"
+              echo "⚠️ El entorno ${ENV_NAME} ya existe"
             fi
-          '''
+          """
         }
       }
     }
 
-    stage('Crear versión y actualizar') {
+    stage('Crear versión y desplegar') {
       steps {
         withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
-          sh '''
-            aws elasticbeanstalk create-application-version \
-              --application-name "$APP_NAME" \
-              --version-label "$VERSION_LABEL" \
-              --source-bundle S3Bucket="$BUCKET_NAME",S3Key="$REPO_NAME/$ZIP_FILE"
+          sh """
+            set -e
+            aws elasticbeanstalk create-application-version \\
+              --application-name "${APP_NAME}" \\
+              --version-label "${VERSION_LABEL}" \\
+              --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
 
-            aws elasticbeanstalk update-environment \
-              --environment-name "$ENV_NAME" \
-              --version-label "$VERSION_LABEL"
-          '''
+            aws elasticbeanstalk update-environment \\
+              --environment-name "${ENV_NAME}" \\
+              --version-label "${VERSION_LABEL}"
+          """
         }
       }
     }
@@ -129,11 +130,14 @@ pipeline {
 
   post {
     always {
-      archiveArtifacts artifacts: '*.zip', onlyIfSuccessful: false
+      archiveArtifacts artifacts: '*.tar.gz', onlyIfSuccessful: false
       cleanWs()
     }
     failure {
-      echo "Pipeline falló - revisar los logs"
+      echo "❌ Pipeline falló - revisar los logs"
+    }
+    success {
+      echo "✅ Despliegue exitoso en Elastic Beanstalk"
     }
   }
 }
