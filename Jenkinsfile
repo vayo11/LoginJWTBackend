@@ -11,7 +11,6 @@ pipeline {
     STACK_NAME = 'Node.js 18 running on 64bit Amazon Linux 2' 
     VERSION_LABEL = "v-${BUILD_NUMBER}"
   }
-
   stages {
     stage('Clonar Repositorio') {
       steps {
