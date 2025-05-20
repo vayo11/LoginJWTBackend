@@ -1,6 +1,10 @@
 pipeline {
   agent any
 
+  tools {
+    nodejs 'NodeJS' // Nombre de la instalación Node.js configurada en Jenkins
+  }
+
   environment {
     AWS_REGION = 'us-east-1'
     APP_NAME = 'autismoamigo-api-dev'
@@ -15,46 +19,33 @@ pipeline {
   stages {
     stage('Preparar Entorno') {
       steps {
-        script {
-          deleteDir()
-        }
+        deleteDir()
       }
     }
 
     stage('Clonar Repositorio') {
       steps {
-        script {
-          try {
-            checkout([
-              $class: 'GitSCM',
-              branches: [[name: '*/main']],
-              doGenerateSubmoduleConfigurations: false,
-              extensions: [],
-              userRemoteConfigs: [[
-                credentialsId: 'github-token-id',
-                url: "https://github.com/vayo11/${REPO_NAME}.git"
-              ]]
-            ])
-            sh 'git branch -a'
-          } catch(e) {
-            error "Error al clonar repositorio: ${e}"
-          }
-        }
+        checkout([
+          $class: 'GitSCM',
+          branches: [[name: '*/main']],
+          extensions: [],
+          userRemoteConfigs: [[
+            credentialsId: 'github-token-id',
+            url: "https://github.com/vayo11/${REPO_NAME}.git"
+          ]]
+        ])
+      }
+    }
+
+    stage('Verificar Node.js') {
+      steps {
+        sh 'node --version && npm --version'
       }
     }
 
     stage('Instalar Dependencias') {
       steps {
         sh 'npm install'
-      }
-    }
-
-    stage('Build (opcional)') {
-      when {
-        expression { env.REPO_NAME == 'AutismoAmigo' }
-      }
-      steps {
-        sh 'npm run build'
       }
     }
 
@@ -112,14 +103,16 @@ pipeline {
     }
   }
 
-  post {
+ post {
     always {
       archiveArtifacts artifacts: "*.zip", onlyIfSuccessful: false
       cleanWs()
     }
     failure {
-      slackSend channel: '#notificaciones',
-                message: "Falló el pipeline ${env.JOB_NAME} #${env.BUILD_NUMBER}"
+      // Comentado hasta que instales el plugin de Slack
+      // slackSend channel: '#notificaciones',
+      //           message: "Falló el pipeline ${env.JOB_NAME} #${env.BUILD_NUMBER}"
+      echo "Pipeline falló - Notificación de Slack desactivada"
     }
   }
 }
