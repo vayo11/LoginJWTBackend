@@ -7,8 +7,9 @@ pipeline {
     REPO_NAME      = 'LoginJWTBackend'
     ENV_NAME       = "${REPO_NAME}-env"
     ARCHIVE_NAME   = "${REPO_NAME}-${BUILD_NUMBER}.tar.gz"
-    BUCKET_NAME    = 'autismoamigo-deploy-vayo11' // Verifica que este bucket existe
-    STACK_NAME     = 'Node.js 18 running on 64bit Amazon Linux 2'
+    BUCKET_NAME    = 'autismoamigo-deploy-vayo11'
+    // Stack actualizado basado en tu lista disponible
+    STACK_NAME     = '64bit Amazon Linux 2023 v6.5.2 running Node.js 18'
     VERSION_LABEL  = "v-${BUILD_NUMBER}"
     PATH           = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/ec2-user/.nvm/versions/node/v18.x/bin"
   }
@@ -63,33 +64,33 @@ pipeline {
       }
     }
 
-   stage('Empaquetar Aplicación') {
-  steps {
-    script {
-      try {
-        // Solución 1: Ignorar el warning de cambios
-        sh """
-          set +e  # Desactivar fail-on-error temporalmente
-          tar --exclude='*.tar.gz' --exclude='.git' --exclude='node_modules' -czf ${ARCHIVE_NAME} . || true
-          set -e  # Reactivar fail-on-error
-          
-          # Verificar que el archivo se creó
-          if [ ! -f ${ARCHIVE_NAME} ]; then
-            echo "❌ Error: No se pudo crear el archivo ${ARCHIVE_NAME}"
-            exit 1
-          fi
-        """
-        
-        // Mostrar información del archivo creado
-        def fileSize = sh(script: "du -h ${ARCHIVE_NAME} | cut -f1", returnStdout: true).trim()
-        echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: ${fileSize})"
-        
-      } catch (Exception e) {
-        error "❌ Error al empaquetar la aplicación: ${e.message}"
+    stage('Empaquetar Aplicación') {
+      steps {
+        script {
+          try {
+            // Solución 1: Ignorar el warning de cambios
+            sh """
+              set +e  # Desactivar fail-on-error temporalmente
+              tar --exclude='*.tar.gz' --exclude='.git' --exclude='node_modules' -czf ${ARCHIVE_NAME} . || true
+              set -e  # Reactivar fail-on-error
+              
+              # Verificar que el archivo se creó
+              if [ ! -f ${ARCHIVE_NAME} ]; then
+                echo "❌ Error: No se pudo crear el archivo ${ARCHIVE_NAME}"
+                exit 1
+              fi
+            """
+            
+            // Mostrar información del archivo creado
+            def fileSize = sh(script: "du -h ${ARCHIVE_NAME} | cut -f1", returnStdout: true).trim()
+            echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: ${fileSize})"
+            
+          } catch (Exception e) {
+            error "❌ Error al empaquetar la aplicación: ${e.message}"
+          }
+        }
       }
     }
-  }
-}
 
     stage('Desplegar en AWS') {
       steps {
@@ -134,20 +135,17 @@ pipeline {
                 """
               } else {
                 echo "🔄 Entorno existente detectado, actualizando..."
+                sh """
+                  aws elasticbeanstalk create-application-version \
+                    --application-name "${APP_NAME}" \
+                    --version-label "${VERSION_LABEL}" \
+                    --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
+
+                  aws elasticbeanstalk update-environment \
+                    --environment-name "${ENV_NAME}" \
+                    --version-label "${VERSION_LABEL}"
+                """
               }
-
-              // Crear nueva versión y desplegar
-              echo "🚀 Creando nueva versión de la aplicación..."
-              sh """
-                aws elasticbeanstalk create-application-version \
-                  --application-name "${APP_NAME}" \
-                  --version-label "${VERSION_LABEL}" \
-                  --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
-
-                aws elasticbeanstalk update-environment \
-                  --environment-name "${ENV_NAME}" \
-                  --version-label "${VERSION_LABEL}"
-              """
 
             } catch (Exception e) {
               error "❌ Error en el despliegue AWS: ${e.message}"
@@ -159,17 +157,16 @@ pipeline {
   }
 
   post {
-   always {
-    archiveArtifacts artifacts: '*.tar.gz', onlyIfSuccessful: false
-    cleanWs()
+    always {
+      archiveArtifacts artifacts: '*.tar.gz', onlyIfSuccessful: false
+      cleanWs()
+    }
+    failure {
+      echo "❌ Pipeline falló - Revisar los logs para más detalles"
+      // Opcional: Agrega aquí notificaciones por email si lo deseas
+    }
+    success {
+      echo "✅ Despliegue exitoso en Elastic Beanstalk"
+    }
   }
-  failure {
-    echo "❌ Pipeline falló - Revisar los logs para más detalles"
-    // Opcional: Agrega aquí notificaciones por email si lo deseas
-  }
-  success {
-    echo "✅ Despliegue exitoso en Elastic Beanstalk"
-  }
-}
-
 }
