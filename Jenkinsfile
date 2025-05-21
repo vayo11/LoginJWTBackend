@@ -3,7 +3,7 @@ pipeline {
 
   environment {
     AWS_REGION     = 'us-east-1'
-    APP_NAME       = 'autismoamigo-api-dev'
+    APP_NAME       = 'autismoamigo-dev'
     REPO_NAME      = 'LoginJWTBackend'
     ENV_NAME       = "${REPO_NAME}-env"
     ARCHIVE_NAME   = "${REPO_NAME}-${BUILD_NUMBER}.tar.gz"
