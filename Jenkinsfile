@@ -63,22 +63,33 @@ pipeline {
       }
     }
 
-    stage('Empaquetar Aplicación') {
-      steps {
-        script {
-          try {
-            sh """
-              # Excluir archivos innecesarios
-              tar --exclude='*.tar.gz' --exclude='.git' --exclude='node_modules' -czf ${ARCHIVE_NAME} .
-            """
-            def fileSize = sh(script: "du -h ${ARCHIVE_NAME} | cut -f1", returnStdout: true).trim()
-            echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: ${fileSize})"
-          } catch (Exception e) {
-            error "❌ Error al empaquetar la aplicación: ${e.message}"
-          }
-        }
+   stage('Empaquetar Aplicación') {
+  steps {
+    script {
+      try {
+        // Solución 1: Ignorar el warning de cambios
+        sh """
+          set +e  # Desactivar fail-on-error temporalmente
+          tar --exclude='*.tar.gz' --exclude='.git' --exclude='node_modules' -czf ${ARCHIVE_NAME} . || true
+          set -e  # Reactivar fail-on-error
+          
+          # Verificar que el archivo se creó
+          if [ ! -f ${ARCHIVE_NAME} ]; then
+            echo "❌ Error: No se pudo crear el archivo ${ARCHIVE_NAME}"
+            exit 1
+          fi
+        """
+        
+        // Mostrar información del archivo creado
+        def fileSize = sh(script: "du -h ${ARCHIVE_NAME} | cut -f1", returnStdout: true).trim()
+        echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: ${fileSize})"
+        
+      } catch (Exception e) {
+        error "❌ Error al empaquetar la aplicación: ${e.message}"
       }
     }
+  }
+}
 
     stage('Desplegar en AWS') {
       steps {
@@ -148,17 +159,17 @@ pipeline {
   }
 
   post {
-    always {
-      archiveArtifacts artifacts: '*.tar.gz', onlyIfSuccessful: false
-      cleanWs()
-    }
-    failure {
-      echo "❌ Pipeline falló - Revisar los logs para más detalles"
-      slackSend(color: 'danger', message: "Falló el despliegue de ${APP_NAME} (Build #${BUILD_NUMBER})")
-    }
-    success {
-      echo "✅ Despliegue exitoso en Elastic Beanstalk"
-      slackSend(color: 'good', message: "Despliegue exitoso de ${APP_NAME} (Build #${BUILD_NUMBER})")
-    }
+   always {
+    archiveArtifacts artifacts: '*.tar.gz', onlyIfSuccessful: false
+    cleanWs()
   }
+  failure {
+    echo "❌ Pipeline falló - Revisar los logs para más detalles"
+    // Opcional: Agrega aquí notificaciones por email si lo deseas
+  }
+  success {
+    echo "✅ Despliegue exitoso en Elastic Beanstalk"
+  }
+}
+
 }
