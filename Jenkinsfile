@@ -8,7 +8,6 @@ pipeline {
     ENV_NAME       = "${REPO_NAME}-env"
     ARCHIVE_NAME   = "${REPO_NAME}-${BUILD_NUMBER}.tar.gz"
     BUCKET_NAME    = 'autismoamigo-deploy-vayo11'
-    // Stack actualizado basado en tu lista disponible
     STACK_NAME     = '64bit Amazon Linux 2023 v6.5.2 running Node.js 18'
     VERSION_LABEL  = "v-${BUILD_NUMBER}"
     PATH           = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/ec2-user/.nvm/versions/node/v18.x/bin"
@@ -18,7 +17,6 @@ pipeline {
     stage('Preparar Entorno') {
       steps {
         script {
-          // Verificar Node.js y npm
           try {
             def nodeVersion = sh(script: 'node -v', returnStdout: true).trim()
             def npmVersion = sh(script: 'npm -v', returnStdout: true).trim()
@@ -35,8 +33,6 @@ pipeline {
             sudo -u jenkins node -v
             """
           }
-
-          // Limpiar workspace
           cleanWs()
         }
       }
@@ -47,9 +43,7 @@ pipeline {
         checkout([
           $class: 'GitSCM',
           branches: [[name: '*/main']],
-          extensions: [[
-            $class: 'CleanBeforeCheckout'
-          ]],
+          extensions: [[$class: 'CleanBeforeCheckout']],
           userRemoteConfigs: [[
             url: "https://github.com/vayo11/${REPO_NAME}.git",
             credentialsId: 'github-token-id'
@@ -60,7 +54,7 @@ pipeline {
 
     stage('Instalar Dependencias') {
       steps {
-        sh 'npm ci --production' // Usar npm ci para instalación limpia
+        sh 'npm ci --production'
       }
     }
 
@@ -68,23 +62,17 @@ pipeline {
       steps {
         script {
           try {
-            // Solución 1: Ignorar el warning de cambios
             sh """
-              set +e  # Desactivar fail-on-error temporalmente
+              set +e
               tar --exclude='*.tar.gz' --exclude='.git' --exclude='node_modules' -czf ${ARCHIVE_NAME} . || true
-              set -e  # Reactivar fail-on-error
-              
-              # Verificar que el archivo se creó
+              set -e
               if [ ! -f ${ARCHIVE_NAME} ]; then
                 echo "❌ Error: No se pudo crear el archivo ${ARCHIVE_NAME}"
                 exit 1
               fi
             """
-            
-            // Mostrar información del archivo creado
             def fileSize = sh(script: "du -h ${ARCHIVE_NAME} | cut -f1", returnStdout: true).trim()
             echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: ${fileSize})"
-            
           } catch (Exception e) {
             error "❌ Error al empaquetar la aplicación: ${e.message}"
           }
@@ -102,14 +90,23 @@ pipeline {
             secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
           ]]) {
             try {
-              // Subir a S3
+              // 1. Subir a S3
               echo "⬆️ Subiendo archivo a S3..."
               sh """
                 aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME} \
                   --region ${AWS_REGION}
               """
 
-              // Verificar si el entorno existe
+              // 2. Crear versión de la aplicación
+              echo "🚀 Creando nueva versión de la aplicación..."
+              sh """
+                aws elasticbeanstalk create-application-version \
+                  --application-name "${APP_NAME}" \
+                  --version-label "${VERSION_LABEL}" \
+                  --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
+              """
+
+              // 3. Verificar si el entorno existe
               echo "🔍 Verificando entorno Elastic Beanstalk..."
               def envExists = sh(
                 script: """
@@ -134,13 +131,8 @@ pipeline {
                       Namespace=aws:elasticbeanstalk:application:environment,OptionName=NODE_ENV,Value=production
                 """
               } else {
-                echo "🔄 Entorno existente detectado, actualizando..."
+                echo "🔄 Actualizando entorno existente ${ENV_NAME}"
                 sh """
-                  aws elasticbeanstalk create-application-version \
-                    --application-name "${APP_NAME}" \
-                    --version-label "${VERSION_LABEL}" \
-                    --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
-
                   aws elasticbeanstalk update-environment \
                     --environment-name "${ENV_NAME}" \
                     --version-label "${VERSION_LABEL}"
@@ -163,7 +155,6 @@ pipeline {
     }
     failure {
       echo "❌ Pipeline falló - Revisar los logs para más detalles"
-      // Opcional: Agrega aquí notificaciones por email si lo deseas
     }
     success {
       echo "✅ Despliegue exitoso en Elastic Beanstalk"
