@@ -8,7 +8,7 @@ pipeline {
     ENV_NAME       = "${REPO_NAME}-env"
     ARCHIVE_NAME   = "${REPO_NAME}-${BUILD_NUMBER}.tar.gz"
     BUCKET_NAME    = 'autismoamigo-deploy-vayo11'
-    STACK_NAME     = '64bit Amazon Linux 2023 v6.5.2 running Node.js 18'
+    STACK_NAME     = 'Node.js 22 running on 64bit Amazon Linux 2023/6.5.1'
     VERSION_LABEL  = "v-${BUILD_NUMBER}"
     PATH           = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/ec2-user/.nvm/versions/node/v18.x/bin"
   }
