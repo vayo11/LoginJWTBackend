@@ -1,97 +1,164 @@
 pipeline {
-    agent any
+  agent any
 
-    environment {
-        AWS_REGION = 'us-east-1'
-        S3_BUCKET = 'autismoamigo-backend-deploy'
-        APP_NAME = 'loginjwtbackend'
-        PACKAGE_NAME = "LoginJWTBackend-${BUILD_NUMBER}.tar.gz"
+  environment {
+    AWS_REGION     = 'us-east-1'
+    APP_NAME       = 'autismoamigo-api-dev'
+    REPO_NAME      = 'LoginJWTBackend'
+    ENV_NAME       = "${REPO_NAME}-env"
+    ARCHIVE_NAME   = "${REPO_NAME}-${BUILD_NUMBER}.tar.gz"
+    BUCKET_NAME    = 'autismoamigo-deploy-vayo11' // Verifica que este bucket existe
+    STACK_NAME     = 'Node.js 18 running on 64bit Amazon Linux 2'
+    VERSION_LABEL  = "v-${BUILD_NUMBER}"
+    PATH           = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/ec2-user/.nvm/versions/node/v18.x/bin"
+  }
+
+  stages {
+    stage('Preparar Entorno') {
+      steps {
+        script {
+          // Verificar Node.js y npm
+          try {
+            def nodeVersion = sh(script: 'node -v', returnStdout: true).trim()
+            def npmVersion = sh(script: 'npm -v', returnStdout: true).trim()
+            echo "✅ Versiones instaladas - Node: ${nodeVersion}, npm: ${npmVersion}"
+          } catch (Exception e) {
+            error """
+            [ERROR] Node.js no está disponible para Jenkins.
+
+            Corre esto en tu instancia EC2:
+            sudo ln -sf /home/ec2-user/.nvm/versions/node/v18.x/bin/node /usr/local/bin/node
+            sudo ln -sf /home/ec2-user/.nvm/versions/node/v18.x/bin/npm /usr/local/bin/npm
+            sudo chmod 755 /usr/local/bin/node
+            sudo chmod 755 /usr/local/bin/npm
+            sudo -u jenkins node -v
+            """
+          }
+
+          // Limpiar workspace
+          cleanWs()
+        }
+      }
     }
 
-    stages {
-        stage('Limpiar Workspace') {
-            steps {
-                deleteDir()
-            }
-        }
-
-        stage('Verificar Node.js') {
-            steps {
-                script {
-                    sh 'command -v node'
-                    sh 'node -v'
-                    sh 'npm -v'
-                    echo "✔️ Node.js y npm están instalados"
-                }
-            }
-        }
-
-        stage('Clonar Repositorio') {
-            steps {
-                checkout([$class: 'GitSCM',
-                    branches: [[name: '*/main']],
-                    userRemoteConfigs: [[
-                        url: 'https://github.com/vayo11/LoginJWTBackend.git',
-                        credentialsId: 'github-token-id'
-                    ]]
-                ])
-            }
-        }
-
-        stage('Instalar Dependencias') {
-            steps {
-                sh 'npm install'
-            }
-        }
-
-        stage('Empaquetar Código en tar.gz') {
-            steps {
-                script {
-                    sh """
-                        tar --exclude=*.tar.gz --exclude=.git -czf ${PACKAGE_NAME} . || true
-                        ls -lh ${PACKAGE_NAME}
-                    """
-                }
-            }
-        }
-
-        stage('Subir a S3') {
-            steps {
-                script {
-                    def exists = fileExists("${PACKAGE_NAME}")
-                    if (!exists) {
-                        error "❌ Archivo ${PACKAGE_NAME} no fue generado correctamente"
-                    }
-
-                    sh """
-                        aws s3 cp ${PACKAGE_NAME} s3://${S3_BUCKET}/${APP_NAME}/${PACKAGE_NAME} --region ${AWS_REGION}
-                    """
-                }
-            }
-        }
-
-        stage('Crear entorno si no existe') {
-            steps {
-                echo "🔧 Aquí iría la lógica para crear entorno en Elastic Beanstalk, si aplica"
-            }
-        }
-
-        stage('Crear versión y desplegar') {
-            steps {
-                echo "🚀 Aquí iría la lógica para crear versión en EB y desplegar usando AWS CLI"
-            }
-        }
+    stage('Obtener Código Fuente') {
+      steps {
+        checkout([
+          $class: 'GitSCM',
+          branches: [[name: '*/main']],
+          extensions: [[
+            $class: 'CleanBeforeCheckout'
+          ]],
+          userRemoteConfigs: [[
+            url: "https://github.com/vayo11/${REPO_NAME}.git",
+            credentialsId: 'github-token-id'
+          ]]
+        ])
+      }
     }
 
-    post {
-        success {
-            echo '✅ Pipeline finalizado correctamente'
-        }
-        failure {
-            echo '❌ Pipeline falló - revisar los logs'
-        }
-        always {
-            cleanWs()
-        }
+    stage('Instalar Dependencias') {
+      steps {
+        sh 'npm ci --production' // Usar npm ci para instalación limpia
+      }
     }
+
+    stage('Empaquetar Aplicación') {
+      steps {
+        script {
+          try {
+            sh """
+              # Excluir archivos innecesarios
+              tar --exclude='*.tar.gz' --exclude='.git' --exclude='node_modules' -czf ${ARCHIVE_NAME} .
+            """
+            def fileSize = sh(script: "du -h ${ARCHIVE_NAME} | cut -f1", returnStdout: true).trim()
+            echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: ${fileSize})"
+          } catch (Exception e) {
+            error "❌ Error al empaquetar la aplicación: ${e.message}"
+          }
+        }
+      }
+    }
+
+    stage('Desplegar en AWS') {
+      steps {
+        script {
+          withCredentials([[
+            $class: 'AmazonWebServicesCredentialsBinding',
+            credentialsId: 'aws-credentials-id',
+            accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+            secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+          ]]) {
+            try {
+              // Subir a S3
+              echo "⬆️ Subiendo archivo a S3..."
+              sh """
+                aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME} \
+                  --region ${AWS_REGION}
+              """
+
+              // Verificar si el entorno existe
+              echo "🔍 Verificando entorno Elastic Beanstalk..."
+              def envExists = sh(
+                script: """
+                  aws elasticbeanstalk describe-environments \
+                    --application-name "${APP_NAME}" \
+                    --environment-names "${ENV_NAME}" \
+                    --query "Environments[0].Status" \
+                    --output text 2>/dev/null || echo "None"
+                """,
+                returnStdout: true
+              ).trim()
+
+              if (envExists == "None" || envExists == "Terminated") {
+                echo "🆕 Creando nuevo entorno ${ENV_NAME}"
+                sh """
+                  aws elasticbeanstalk create-environment \
+                    --application-name "${APP_NAME}" \
+                    --environment-name "${ENV_NAME}" \
+                    --solution-stack-name "${STACK_NAME}" \
+                    --version-label "${VERSION_LABEL}" \
+                    --option-settings \
+                      Namespace=aws:elasticbeanstalk:application:environment,OptionName=NODE_ENV,Value=production
+                """
+              } else {
+                echo "🔄 Entorno existente detectado, actualizando..."
+              }
+
+              // Crear nueva versión y desplegar
+              echo "🚀 Creando nueva versión de la aplicación..."
+              sh """
+                aws elasticbeanstalk create-application-version \
+                  --application-name "${APP_NAME}" \
+                  --version-label "${VERSION_LABEL}" \
+                  --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
+
+                aws elasticbeanstalk update-environment \
+                  --environment-name "${ENV_NAME}" \
+                  --version-label "${VERSION_LABEL}"
+              """
+
+            } catch (Exception e) {
+              error "❌ Error en el despliegue AWS: ${e.message}"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      archiveArtifacts artifacts: '*.tar.gz', onlyIfSuccessful: false
+      cleanWs()
+    }
+    failure {
+      echo "❌ Pipeline falló - Revisar los logs para más detalles"
+      slackSend(color: 'danger', message: "Falló el despliegue de ${APP_NAME} (Build #${BUILD_NUMBER})")
+    }
+    success {
+      echo "✅ Despliegue exitoso en Elastic Beanstalk"
+      slackSend(color: 'good', message: "Despliegue exitoso de ${APP_NAME} (Build #${BUILD_NUMBER})")
+    }
+  }
 }
