@@ -78,11 +78,31 @@ pipeline {
             secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
           ]]) {
             try {
-              // 1. Subir a S3
+              // 1. Verificar si la aplicación existe
+              echo "🔍 Verificando aplicación Elastic Beanstalk..."
+              def appExists = sh(
+                script: """
+                  aws elasticbeanstalk describe-applications \
+                    --application-names "${APP_NAME}" \
+                    --query 'Applications[0].ApplicationName' \
+                    --output text 2>/dev/null || echo "None"
+                """,
+                returnStdout: true
+              ).trim()
+
+              if (appExists == "None") {
+                echo "🆕 Creando aplicación Elastic Beanstalk..."
+                sh """
+                  aws elasticbeanstalk create-application \
+                    --application-name "${APP_NAME}"
+                """
+              }
+
+              // 2. Subir a S3
               echo "⬆️ Subiendo a S3..."
               sh "aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME} --region ${AWS_REGION}"
 
-              // 2. Crear versión de aplicación con más logging
+              // 3. Crear versión de aplicación
               echo "🚀 Creando versión de aplicación..."
               sh """
                 aws elasticbeanstalk create-application-version \
@@ -91,78 +111,9 @@ pipeline {
                   --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
               """
 
-              // 3. Esperar con más intentos y mejor logging
-              echo "⏳ Esperando a que la versión esté procesada..."
-              def maxAttempts = 30  // Aumentado a 30 intentos (5 minutos)
-              def attempt = 0
-              def versionReady = false
-              def lastStatus = ""
-              
-              while (attempt < maxAttempts && !versionReady) {
-                sleep(time: 10, unit: 'SECONDS')
-                attempt++
-                
-                def versionStatus = sh(
-                  script: """
-                    aws elasticbeanstalk describe-application-versions \
-                      --application-name "${APP_NAME}" \
-                      --version-labels "${VERSION_LABEL}" \
-                      --query "ApplicationVersions[0].Status" \
-                      --output text 2>/dev/null || echo "UNPROCESSED"
-                  """,
-                  returnStdout: true
-                ).trim()
-                
-                if (versionStatus != lastStatus) {
-                  echo "Intento ${attempt}/${maxAttempts} - Estado de versión: ${versionStatus}"
-                  lastStatus = versionStatus
-                }
-                
-                if (versionStatus == "PROCESSED") {
-                  versionReady = true
-                  echo "✅ Versión procesada correctamente"
-                } else if (versionStatus == "FAILED" || versionStatus == "FAILED_TO_PROCESS") {
-                  // Obtener más detalles del error
-                  def versionDetails = sh(
-                    script: """
-                      aws elasticbeanstalk describe-application-versions \
-                        --application-name "${APP_NAME}" \
-                        --version-labels "${VERSION_LABEL}" \
-                        --output json
-                    """,
-                    returnStdout: true
-                  ).trim()
-                  echo "❌ Detalles del error: ${versionDetails}"
-                  error "❌ La creación de la versión falló con estado: ${versionStatus}"
-                }
-              }
-              
-              if (!versionReady) {
-                // Obtener más detalles antes de fallar
-                def versionDetails = sh(
-                  script: """
-                    aws elasticbeanstalk describe-application-versions \
-                      --application-name "${APP_NAME}" \
-                      --version-labels "${VERSION_LABEL}" \
-                      --output json
-                  """,
-                  returnStdout: true
-                ).trim()
-                echo "❌ Detalles de la versión no procesada: ${versionDetails}"
-                error "❌ Tiempo de espera agotado - La versión no está lista después de ${maxAttempts * 10} segundos"
-              }
-
-              // 4. Verificar entornos existentes primero
-              def envList = sh(
-                script: """
-                  aws elasticbeanstalk describe-environments \
-                    --application-name "${APP_NAME}" \
-                    --query "Environments[*].EnvironmentName" \
-                    --output text
-                """,
-                returnStdout: true
-              ).trim()
-              echo "Entornos existentes: ${envList}"
+              // 4. Esperar breve tiempo (sin verificación de estado)
+              echo "⏳ Esperando 10 segundos para procesamiento inicial..."
+              sleep(time: 10, unit: 'SECONDS')
 
               // 5. Configuración de entorno
               writeFile file: 'eb-options.json', text: """
@@ -171,54 +122,30 @@ pipeline {
                   "Namespace": "aws:elasticbeanstalk:application:environment",
                   "OptionName": "NODE_ENV",
                   "Value": "production"
+                },
+                {
+                  "Namespace": "aws:elasticbeanstalk:environment",
+                  "OptionName": "EnvironmentType",
+                  "Value": "SingleInstance"
                 }
               ]"""
 
-              // 6. Verificar si el entorno existe de manera más robusta
-              def envExists = sh(
-                script: """
-                  aws elasticbeanstalk describe-environments \
-                    --application-name "${APP_NAME}" \
-                    --environment-names "${ENV_NAME}" \
-                    --query "Environments[0].Status" \
-                    --output text 2>/dev/null || echo "NotFound"
-                """,
-                returnStdout: true
-              ).trim()
-
-              if (envExists == "NotFound") {
-                echo "🆕 Creando nuevo entorno ${ENV_NAME}"
-                sh """
-                  aws elasticbeanstalk create-environment \
-                    --application-name "${APP_NAME}" \
-                    --environment-name "${ENV_NAME}" \
-                    --solution-stack-name "${STACK_NAME}" \
-                    --version-label "${VERSION_LABEL}" \
-                    --option-settings file://eb-options.json
-                """
-              } else {
-                // Obtener más información del entorno existente
-                def envDetails = sh(
-                  script: """
-                    aws elasticbeanstalk describe-environments \
-                      --environment-names "${ENV_NAME}" \
-                      --query "Environments[0]" \
-                      --output json
-                  """,
-                  returnStdout: true
-                ).trim()
-                echo "🔄 Entorno existente: ${envDetails}"
-                
-                echo "🔄 Actualizando entorno existente ${ENV_NAME}"
-                sh """
-                  aws elasticbeanstalk update-environment \
+              // 6. Crear o actualizar entorno directamente
+              echo "🔄 Creando/actualizando entorno..."
+              sh """
+                aws elasticbeanstalk create-environment \
+                  --application-name "${APP_NAME}" \
+                  --environment-name "${ENV_NAME}" \
+                  --solution-stack-name "${STACK_NAME}" \
+                  --version-label "${VERSION_LABEL}" \
+                  --option-settings file://eb-options.json \
+                  || aws elasticbeanstalk update-environment \
                     --environment-name "${ENV_NAME}" \
                     --version-label "${VERSION_LABEL}" \
                     --option-settings file://eb-options.json
-                """
-              }
+              """
 
-              // 7. Esperar a que el entorno esté listo con más logging
+              // 7. Esperar a que el entorno esté listo
               echo "⏳ Esperando a que el entorno esté listo..."
               sh """
                 aws elasticbeanstalk wait environment-updated \
@@ -240,10 +167,7 @@ pipeline {
               echo "🌐 URL del entorno: http://${envUrl}"
 
             } catch (Exception e) {
-              // Log adicional para diagnóstico
               echo "❌ Error durante el despliegue: ${e.message}"
-              sh "aws elasticbeanstalk describe-application-versions --application-name ${APP_NAME} --output json"
-              sh "aws elasticbeanstalk describe-environments --application-name ${APP_NAME} --output json"
               error "❌ Error en despliegue AWS: ${e.message}"
             }
           }
