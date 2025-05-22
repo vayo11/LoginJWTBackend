@@ -5,7 +5,7 @@ pipeline {
     AWS_REGION     = 'us-east-1'
     APP_NAME       = 'autismoamigo-dev'
     REPO_NAME      = 'LoginJWTBackend'
-    ENV_NAME       = "${REPO_NAME}-env" // Nombre fijo del entorno
+    ENV_NAME       = "${REPO_NAME}-env" // Nombre fijo en lugar de usar BUILD_NUMBER
     ARCHIVE_NAME   = "${REPO_NAME}-${BUILD_NUMBER}.tar.gz"
     BUCKET_NAME    = 'autismoamigo-deploy-vayo11'
     STACK_NAME     = '64bit Amazon Linux 2023 v6.5.2 running Node.js 22'
@@ -81,100 +81,88 @@ pipeline {
     }
 
     stage('Desplegar en AWS') {
-  steps {
-    script {
-      withCredentials([[...]] /* AWS creds */) {
-        try {
-          // 1. Subir a S3
-          echo "⬆️ Subiendo archivo a S3..."
-          sh """
-            aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME} \
-              --region ${AWS_REGION}
-          """
+      steps {
+        script {
+          withCredentials([[
+            $class: 'AmazonWebServicesCredentialsBinding',
+            credentialsId: 'aws-credentials-id',
+            accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+            secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+          ]]) {
+            try {
+              // 1. Subir a S3
+              echo "⬆️ Subiendo archivo a S3..."
+              sh """
+                aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME} \
+                  --region ${AWS_REGION}
+              """
 
-          // 2. Crear versión de la aplicación
-          echo "🚀 Creando nueva versión de la aplicación..."
-          sh """
-            aws elasticbeanstalk create-application-version \
-              --application-name "${APP_NAME}" \
-              --version-label "${VERSION_LABEL}" \
-              --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
-          """
+              // 2. Crear versión de la aplicación
+              echo "🚀 Creando nueva versión de la aplicación..."
+              sh """
+                aws elasticbeanstalk create-application-version \
+                  --application-name "${APP_NAME}" \
+                  --version-label "${VERSION_LABEL}" \
+                  --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
+              """
 
-          // ✅ 2.5. Esperar hasta que la versión esté PROCESSED
-          echo "⏳ Esperando que la versión ${VERSION_LABEL} esté PROCESSED..."
-          timeout(time: 2, unit: 'MINUTES') {
-            waitUntil {
-              def status = sh(
+              // 3. Crear archivo de configuración temporal
+              writeFile file: 'eb-options.json', text: """
+              [
+                {
+                  "Namespace": "aws:elasticbeanstalk:application:environment",
+                  "OptionName": "NODE_ENV",
+                  "Value": "production"
+                },
+                {
+                  "Namespace": "aws:autoscaling:launchconfiguration",
+                  "OptionName": "IamInstanceProfile",
+                  "Value": "aws-elasticbeanstalk-ec2-role"
+                }
+              ]"""
+
+              // 4. Verificar si el entorno existe realmente
+              echo "🔍 Verificando estado del entorno Elastic Beanstalk..."
+              def envInfo = sh(
                 script: """
-                  aws elasticbeanstalk describe-application-versions \
+                  aws elasticbeanstalk describe-environments \
                     --application-name "${APP_NAME}" \
-                    --version-label "${VERSION_LABEL}" \
-                    --query 'ApplicationVersions[0].Status' \
-                    --output text
+                    --environment-names "${ENV_NAME}" \
+                    --query "Environments[0]" \
+                    --output json 2>/dev/null || echo '{}'
                 """,
                 returnStdout: true
               ).trim()
-              echo "🔁 Estado actual: ${status}"
-              return (status == 'PROCESSED')
+              
+              def envData = readJSON text: envInfo
+              
+              if (envData == {} || envData.Status == "Terminated") {
+                echo "🆕 Creando nuevo entorno ${ENV_NAME}"
+                sh """
+                  aws elasticbeanstalk create-environment \
+                    --application-name "${APP_NAME}" \
+                    --environment-name "${ENV_NAME}" \
+                    --solution-stack-name "${STACK_NAME}" \
+                    --version-label "${VERSION_LABEL}" \
+                    --option-settings file://eb-options.json
+                """
+              } else {
+                echo "🔄 Actualizando entorno existente ${ENV_NAME} (Estado actual: ${envData.Status})"
+                sh """
+                  aws elasticbeanstalk update-environment \
+                    --environment-name "${ENV_NAME}" \
+                    --version-label "${VERSION_LABEL}" \
+                    --option-settings file://eb-options.json
+                """
+              }
+
+            } catch (Exception e) {
+              error "❌ Error en el despliegue AWS: ${e.message}"
             }
           }
-
-          // 3. Crear archivo de configuración temporal
-          writeFile file: 'eb-options.json', text: """
-          [
-            {
-              "Namespace": "aws:elasticbeanstalk:application:environment",
-              "OptionName": "NODE_ENV",
-              "Value": "production"
-            },
-            {
-              "Namespace": "aws:autoscaling:launchconfiguration",
-              "OptionName": "IamInstanceProfile",
-              "Value": "aws-elasticbeanstalk-ec2-role"
-            }
-          ]"""
-
-          // 4. Verificar si el entorno existe
-          echo "🔍 Verificando estado del entorno Elastic Beanstalk..."
-          def envStatus = sh(
-            script: """
-              aws elasticbeanstalk describe-environments \
-                --application-name "${APP_NAME}" \
-                --environment-names "${ENV_NAME}" \
-                --query "Environments[0].Status" \
-                --output text 2>/dev/null || echo "NotFound"
-            """,
-            returnStdout: true
-          ).trim()
-
-          if (envStatus == "NotFound" || envStatus == "Terminated") {
-            echo "🆕 Creando nuevo entorno ${ENV_NAME}"
-            sh """
-              aws elasticbeanstalk create-environment \
-                --application-name "${APP_NAME}" \
-                --environment-name "${ENV_NAME}" \
-                --solution-stack-name "${STACK_NAME}" \
-                --version-label "${VERSION_LABEL}" \
-                --option-settings file://eb-options.json
-            """
-          } else {
-            echo "🔄 Actualizando entorno existente ${ENV_NAME} (Estado actual: ${envStatus})"
-            sh """
-              aws elasticbeanstalk update-environment \
-                --environment-name "${ENV_NAME}" \
-                --version-label "${VERSION_LABEL}" \
-                --option-settings file://eb-options.json
-            """
-          }
-
-        } catch (Exception e) {
-          error "❌ Error en el despliegue AWS: ${e.message}"
         }
       }
     }
-  }
-}
   }
 
   post {
