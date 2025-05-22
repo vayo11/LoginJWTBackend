@@ -54,7 +54,7 @@ pipeline {
 
     stage('Instalar Dependencias') {
       steps {
-        sh 'npm ci --production'
+        sh 'npm ci --omit=dev'
       }
     }
 
@@ -106,20 +106,35 @@ pipeline {
                   --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
               """
 
-              // 3. Verificar si el entorno existe
+              // 3. Crear archivo de configuración temporal
+              writeFile file: 'eb-options.json', text: """
+              [
+                {
+                  "Namespace": "aws:elasticbeanstalk:application:environment",
+                  "OptionName": "NODE_ENV",
+                  "Value": "production"
+                },
+                {
+                  "Namespace": "aws:autoscaling:launchconfiguration",
+                  "OptionName": "IamInstanceProfile",
+                  "Value": "aws-elasticbeanstalk-ec2-role"
+                }
+              ]"""
+
+              // 4. Verificar si el entorno existe
               echo "🔍 Verificando entorno Elastic Beanstalk..."
-              def envExists = sh(
+              def envStatus = sh(
                 script: """
                   aws elasticbeanstalk describe-environments \
                     --application-name "${APP_NAME}" \
                     --environment-names "${ENV_NAME}" \
                     --query "Environments[0].Status" \
-                    --output text 2>/dev/null || echo "None"
+                    --output text 2>/dev/null || echo "NotFound"
                 """,
                 returnStdout: true
               ).trim()
 
-              if (envExists == "None" || envExists == "Terminated") {
+              if (envStatus == "NotFound" || envStatus == "Terminated") {
                 echo "🆕 Creando nuevo entorno ${ENV_NAME}"
                 sh """
                   aws elasticbeanstalk create-environment \
@@ -127,15 +142,15 @@ pipeline {
                     --environment-name "${ENV_NAME}" \
                     --solution-stack-name "${STACK_NAME}" \
                     --version-label "${VERSION_LABEL}" \
-                    --option-settings \
-                      Namespace=aws:elasticbeanstalk:application:environment,OptionName=NODE_ENV,Value=production
+                    --option-settings file://eb-options.json
                 """
               } else {
                 echo "🔄 Actualizando entorno existente ${ENV_NAME}"
                 sh """
                   aws elasticbeanstalk update-environment \
                     --environment-name "${ENV_NAME}" \
-                    --version-label "${VERSION_LABEL}"
+                    --version-label "${VERSION_LABEL}" \
+                    --option-settings file://eb-options.json
                 """
               }
 
