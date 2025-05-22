@@ -5,7 +5,7 @@ pipeline {
     AWS_REGION     = 'us-east-1'
     APP_NAME       = 'autismoamigo-dev'
     REPO_NAME      = 'LoginJWTBackend'
-    ENV_NAME       = "${REPO_NAME}-env" // Nombre fijo en lugar de usar BUILD_NUMBER
+    ENV_NAME       = "${REPO_NAME}-env" // Nombre fijo del entorno
     ARCHIVE_NAME   = "${REPO_NAME}-${BUILD_NUMBER}.tar.gz"
     BUCKET_NAME    = 'autismoamigo-deploy-vayo11'
     STACK_NAME     = '64bit Amazon Linux 2023 v6.5.2 running Node.js 22'
@@ -121,22 +121,20 @@ pipeline {
                 }
               ]"""
 
-              // 4. Verificar si el entorno existe realmente
+              // 4. Verificar si el entorno existe usando texto plano
               echo "🔍 Verificando estado del entorno Elastic Beanstalk..."
-              def envInfo = sh(
+              def envStatus = sh(
                 script: """
                   aws elasticbeanstalk describe-environments \
                     --application-name "${APP_NAME}" \
                     --environment-names "${ENV_NAME}" \
-                    --query "Environments[0]" \
-                    --output json 2>/dev/null || echo '{}'
+                    --query "Environments[0].Status" \
+                    --output text 2>/dev/null || echo "NotFound"
                 """,
                 returnStdout: true
               ).trim()
               
-              def envData = readJSON text: envInfo
-              
-              if (envData == {} || envData.Status == "Terminated") {
+              if (envStatus == "NotFound" || envStatus == "Terminated") {
                 echo "🆕 Creando nuevo entorno ${ENV_NAME}"
                 sh """
                   aws elasticbeanstalk create-environment \
@@ -147,7 +145,7 @@ pipeline {
                     --option-settings file://eb-options.json
                 """
               } else {
-                echo "🔄 Actualizando entorno existente ${ENV_NAME} (Estado actual: ${envData.Status})"
+                echo "🔄 Actualizando entorno existente ${ENV_NAME} (Estado actual: ${envStatus})"
                 sh """
                   aws elasticbeanstalk update-environment \
                     --environment-name "${ENV_NAME}" \
