@@ -14,21 +14,32 @@ pipeline {
   }
 
   stages {
-
     stage('Preparar Entorno') {
       steps {
         script {
-          def nodeVersion = sh(script: 'node -v', returnStdout: true).trim()
-          def npmVersion = sh(script: 'npm -v', returnStdout: true).trim()
-          echo "✅ Versiones instaladas - Node: ${nodeVersion}, npm: ${npmVersion}"
+          try {
+            def nodeVersion = sh(script: 'node -v', returnStdout: true).trim()
+            def npmVersion = sh(script: 'npm -v', returnStdout: true).trim()
+            echo "✅ Versiones instaladas - Node: ${nodeVersion}, npm: ${npmVersion}"
+          } catch (Exception e) {
+            error "[ERROR] Node.js/npm no están disponibles: ${e.message}"
+          }
+          cleanWs()
         }
-        cleanWs()
       }
     }
 
     stage('Obtener Código Fuente') {
       steps {
-        checkout scm
+        checkout([
+          $class: 'GitSCM',
+          branches: [[name: '*/main']],
+          extensions: [[$class: 'CleanBeforeCheckout']],
+          userRemoteConfigs: [[
+            url: "https://github.com/vayo11/${REPO_NAME}.git",
+            credentialsId: 'github-token-id'
+          ]]
+        ])
       }
     }
 
@@ -41,60 +52,102 @@ pipeline {
     stage('Empaquetar Aplicación') {
       steps {
         script {
-          sh """
-            set +e
-            tar --exclude=*.tar.gz --exclude=.git --exclude=node_modules -czf ${ARCHIVE_NAME} .
-            true
-            set -e
-          """
-          def size = sh(script: "du -h ${ARCHIVE_NAME} | cut -f1", returnStdout: true).trim()
-          echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: ${size})"
+          try {
+            sh """
+              set +e
+              tar --exclude='*.tar.gz' --exclude='.git' --exclude='node_modules' -czf ${ARCHIVE_NAME} . || true
+              set -e
+              [ -f ${ARCHIVE_NAME} ] || { echo "❌ Error al crear ${ARCHIVE_NAME}"; exit 1; }
+            """
+            def fileSize = sh(script: "du -h ${ARCHIVE_NAME} | cut -f1", returnStdout: true).trim()
+            echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: ${fileSize})"
+          } catch (Exception e) {
+            error "❌ Error al empaquetar: ${e.message}"
+          }
         }
       }
     }
 
     stage('Desplegar en AWS') {
       steps {
-        withCredentials([[
-          $class: 'AmazonWebServicesCredentialsBinding',
-          accessKeyVariable: 'AWS_ACCESS_KEY_ID',
-          secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
-        ]]) {
-          script {
-            echo "⬆️ Subiendo archivo a S3..."
-            sh "aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME} --region ${AWS_REGION}"
+        script {
+          withCredentials([[
+            $class: 'AmazonWebServicesCredentialsBinding',
+            credentialsId: 'aws-credentials-id',
+            accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+            secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+          ]]) {
+            try {
+              // 1. Subir a S3
+              echo "⬆️ Subiendo a S3..."
+              sh "aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME} --region ${AWS_REGION}"
 
-            echo "🚀 Creando nueva versión de la aplicación..."
-            sh """
-              aws elasticbeanstalk create-application-version \
-              --application-name ${APP_NAME} \
-              --version-label ${VERSION_LABEL} \
-              --source-bundle S3Bucket=${BUCKET_NAME},S3Key=${REPO_NAME}/${ARCHIVE_NAME} \
-              --region ${AWS_REGION}
-            """
+              // 2. Crear versión de aplicación
+              echo "🚀 Creando versión de aplicación..."
+              sh """
+                aws elasticbeanstalk create-application-version \
+                  --application-name "${APP_NAME}" \
+                  --version-label "${VERSION_LABEL}" \
+                  --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
+              """
 
-            echo "⏳ Esperando a que la versión de la aplicación esté disponible..."
-            waitUntil {
-              def status = sh(
-                script: """aws elasticbeanstalk describe-application-versions \
-                  --application-name ${APP_NAME} \
-                  --version-labels ${VERSION_LABEL} \
-                  --query 'ApplicationVersions[0].Status' \
-                  --region ${AWS_REGION} \
-                  --output text""",
+              // 3. Esperar manualmente (alternativa al comando wait)
+              echo "⏳ Esperando 15 segundos para procesamiento de versión..."
+              sleep(time: 15, unit: 'SECONDS')
+
+              // 4. Verificar estado del entorno
+              echo "🔍 Verificando entorno..."
+              def envStatus = sh(
+                script: """
+                  aws elasticbeanstalk describe-environments \
+                    --application-name "${APP_NAME}" \
+                    --environment-names "${ENV_NAME}" \
+                    --query "Environments[0].Status" \
+                    --output text 2>/dev/null || echo "NotFound"
+                """,
                 returnStdout: true
               ).trim()
-              echo "Estado actual de la versión: ${status}"
-              return status == "PROCESSED"
-            }
 
-            echo "🔄 Actualizando entorno Elastic Beanstalk..."
-            sh """
-              aws elasticbeanstalk update-environment \
-              --environment-name ${ENV_NAME} \
-              --version-label ${VERSION_LABEL} \
-              --region ${AWS_REGION}
-            """
+              // 5. Crear archivo de opciones
+              writeFile file: 'eb-options.json', text: """
+              [
+                {
+                  "Namespace": "aws:elasticbeanstalk:application:environment",
+                  "OptionName": "NODE_ENV",
+                  "Value": "production"
+                }
+              ]"""
+
+              if (envStatus == "NotFound") {
+                echo "🆕 Creando nuevo entorno"
+                sh """
+                  aws elasticbeanstalk create-environment \
+                    --application-name "${APP_NAME}" \
+                    --environment-name "${ENV_NAME}" \
+                    --solution-stack-name "${STACK_NAME}" \
+                    --version-label "${VERSION_LABEL}" \
+                    --option-settings file://eb-options.json
+                """
+              } else {
+                echo "🔄 Actualizando entorno existente (Estado: ${envStatus})"
+                sh """
+                  aws elasticbeanstalk update-environment \
+                    --environment-name "${ENV_NAME}" \
+                    --version-label "${VERSION_LABEL}" \
+                    --option-settings file://eb-options.json
+                """
+              }
+
+              // 6. Esperar a que el entorno esté listo
+              echo "⏳ Esperando a que el entorno esté listo..."
+              sh """
+                aws elasticbeanstalk wait environment-updated \
+                  --environment-name "${ENV_NAME}"
+              """
+
+            } catch (Exception e) {
+              error "❌ Error en despliegue AWS: ${e.message}"
+            }
           }
         }
       }
@@ -102,13 +155,15 @@ pipeline {
   }
 
   post {
-    success {
-      echo '✅ Despliegue completado exitosamente.'
+    always {
+      archiveArtifacts artifacts: '*.tar.gz', onlyIfSuccessful: false
       cleanWs()
     }
     failure {
-      echo '❌ Pipeline falló - Revisar los logs para más detalles.'
-      cleanWs()
+      echo "❌ Pipeline falló - Revisar logs"
+    }
+    success {
+      echo "✅ Despliegue exitoso"
     }
   }
 }
