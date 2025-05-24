@@ -8,7 +8,6 @@ pipeline {
     ENV_NAME       = "${REPO_NAME}-env"
     ARCHIVE_NAME   = "${REPO_NAME}-${BUILD_NUMBER}.tar.gz"
     BUCKET_NAME    = 'autismoamigo-deploy-vayo11'
-    STACK_NAME     = '64bit Amazon Linux 2023 v6.5.2 running Node.js 22'
     VERSION_LABEL  = "v-${BUILD_NUMBER}"
     PATH           = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/home/ec2-user/.nvm/versions/node/v18.x/bin"
   }
@@ -41,11 +40,8 @@ pipeline {
       steps {
         script {
           sh '''
-            set +e
+            set -euo pipefail
             tar --exclude=*.tar.gz --exclude=.git --exclude=node_modules -czf ${ARCHIVE_NAME} .
-            set -e
-          '''
-          sh '''
             echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: $(du -h ${ARCHIVE_NAME} | cut -f1))"
           '''
         }
@@ -57,7 +53,19 @@ pipeline {
         withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
           script {
             echo "🔍 Verificando aplicación Elastic Beanstalk..."
-            sh "aws elasticbeanstalk describe-applications --application-names ${APP_NAME} --region ${AWS_REGION}"
+            sh """
+              aws elasticbeanstalk describe-applications \
+              --application-name ${APP_NAME} \
+              --region ${AWS_REGION}
+            """
+
+            echo "🔍 Verificando entorno ${ENV_NAME}..."
+            sh """
+              aws elasticbeanstalk describe-environments \
+              --application-name ${APP_NAME} \
+              --environment-names ${ENV_NAME} \
+              --region ${AWS_REGION}
+            """
 
             echo "⬆️ Subiendo a S3..."
             sh "aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME} --region ${AWS_REGION}"
@@ -85,7 +93,7 @@ pipeline {
               }
             }
 
-            echo "🔄 Actualizando entorno..."
+            echo "🔄 Actualizando entorno ${ENV_NAME}..."
             writeFile file: 'eb-options.json', text: '''
             [
               {
@@ -101,6 +109,29 @@ pipeline {
               --version-label ${VERSION_LABEL} \
               --option-settings file://eb-options.json \
               --region ${AWS_REGION}
+            """
+
+            echo "⏳ Esperando que el entorno esté en estado 'Ready'..."
+            timeout(time: 5, unit: 'MINUTES') {
+              waitUntil {
+                def envStatus = sh(script: """
+                  aws elasticbeanstalk describe-environments \
+                  --application-name ${APP_NAME} \
+                  --environment-names ${ENV_NAME} \
+                  --query 'Environments[0].Status' \
+                  --output text --region ${AWS_REGION}
+                """, returnStdout: true).trim()
+                return (envStatus == 'Ready')
+              }
+            }
+
+            echo "✅ Entorno actualizado. Estado actual:"
+            sh """
+              aws elasticbeanstalk describe-environments \
+              --application-name ${APP_NAME} \
+              --environment-names ${ENV_NAME} \
+              --query 'Environments[0].[Status, Health, CNAME]' \
+              --output table --region ${AWS_REGION}
             """
           }
         }
