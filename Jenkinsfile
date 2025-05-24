@@ -54,7 +54,7 @@ pipeline {
 
     stage('Desplegar en AWS') {
       steps {
-        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials']]) {
+        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials-id']]) {
           script {
             echo "🔍 Verificando aplicación Elastic Beanstalk..."
             sh "aws elasticbeanstalk describe-applications --application-names ${APP_NAME} --region ${AWS_REGION}"
