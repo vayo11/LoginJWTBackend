@@ -17,29 +17,17 @@ pipeline {
     stage('Preparar Entorno') {
       steps {
         script {
-          try {
-            def nodeVersion = sh(script: 'node -v', returnStdout: true).trim()
-            def npmVersion = sh(script: 'npm -v', returnStdout: true).trim()
-            echo "✅ Versiones instaladas - Node: ${nodeVersion}, npm: ${npmVersion}"
-          } catch (Exception e) {
-            error "[ERROR] Node.js/npm no están disponibles: ${e.message}"
-          }
-          cleanWs()
+          sh 'node -v'
+          sh 'npm -v'
+          echo "✅ Node y npm verificados"
         }
+        cleanWs()
       }
     }
 
     stage('Obtener Código Fuente') {
       steps {
-        checkout([
-          $class: 'GitSCM',
-          branches: [[name: '*/main']],
-          extensions: [[$class: 'CleanBeforeCheckout']],
-          userRemoteConfigs: [[
-            url: "https://github.com/vayo11/${REPO_NAME}.git",
-            credentialsId: 'github-token-id'
-          ]]
-        ])
+        checkout scm
       }
     }
 
@@ -52,124 +40,66 @@ pipeline {
     stage('Empaquetar Aplicación') {
       steps {
         script {
-          try {
-            sh """
-              set +e
-              tar --exclude='*.tar.gz' --exclude='.git' --exclude='node_modules' -czf ${ARCHIVE_NAME} . || true
-              set -e
-              [ -f ${ARCHIVE_NAME} ] || { echo "❌ Error al crear ${ARCHIVE_NAME}"; exit 1; }
-            """
-            def fileSize = sh(script: "du -h ${ARCHIVE_NAME} | cut -f1", returnStdout: true).trim()
-            echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: ${fileSize})"
-          } catch (Exception e) {
-            error "❌ Error al empaquetar: ${e.message}"
-          }
+          sh '''
+            set +e
+            tar --exclude=*.tar.gz --exclude=.git --exclude=node_modules -czf ${ARCHIVE_NAME} .
+            set -e
+          '''
+          sh "echo 📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: $(du -h ${ARCHIVE_NAME} | cut -f1))"
         }
       }
     }
 
     stage('Desplegar en AWS') {
       steps {
-        script {
-          withCredentials([[
-            $class: 'AmazonWebServicesCredentialsBinding',
-            credentialsId: 'aws-credentials-id',
-            accessKeyVariable: 'AWS_ACCESS_KEY_ID',
-            secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
-          ]]) {
-            try {
-              // 1. Verificar si la aplicación existe
-              echo "🔍 Verificando aplicación Elastic Beanstalk..."
-              def appExists = sh(
-                script: """
-                  aws elasticbeanstalk describe-applications \
-                    --application-names "${APP_NAME}" \
-                    --query 'Applications[0].ApplicationName' \
-                    --output text 2>/dev/null || echo "None"
-                """,
-                returnStdout: true
-              ).trim()
+        withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-credentials']]) {
+          script {
+            echo "🔍 Verificando aplicación Elastic Beanstalk..."
+            sh "aws elasticbeanstalk describe-applications --application-names ${APP_NAME} --region ${AWS_REGION}"
 
-              if (appExists == "None") {
-                echo "🆕 Creando aplicación Elastic Beanstalk..."
-                sh """
-                  aws elasticbeanstalk create-application \
-                    --application-name "${APP_NAME}"
-                """
+            echo "⬆️ Subiendo a S3..."
+            sh "aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME} --region ${AWS_REGION}"
+
+            echo "🚀 Creando versión de aplicación..."
+            sh """
+              aws elasticbeanstalk create-application-version \
+              --application-name ${APP_NAME} \
+              --version-label ${VERSION_LABEL} \
+              --source-bundle S3Bucket=${BUCKET_NAME},S3Key=${REPO_NAME}/${ARCHIVE_NAME} \
+              --region ${AWS_REGION}
+            """
+
+            echo "⏳ Esperando que la versión esté disponible..."
+            timeout(time: 2, unit: 'MINUTES') {
+              waitUntil {
+                def status = sh(script: """
+                  aws elasticbeanstalk describe-application-versions \
+                  --application-name ${APP_NAME} \
+                  --version-labels ${VERSION_LABEL} \
+                  --query 'ApplicationVersions[0].Status' \
+                  --output text --region ${AWS_REGION}
+                """, returnStdout: true).trim()
+                return (status == 'PROCESSED')
               }
-
-              // 2. Subir a S3
-              echo "⬆️ Subiendo a S3..."
-              sh "aws s3 cp ${ARCHIVE_NAME} s3://${BUCKET_NAME}/${REPO_NAME}/${ARCHIVE_NAME} --region ${AWS_REGION}"
-
-              // 3. Crear versión de aplicación
-              echo "🚀 Creando versión de aplicación..."
-              sh """
-                aws elasticbeanstalk create-application-version \
-                  --application-name "${APP_NAME}" \
-                  --version-label "${VERSION_LABEL}" \
-                  --source-bundle S3Bucket="${BUCKET_NAME}",S3Key="${REPO_NAME}/${ARCHIVE_NAME}"
-              """
-
-              // 4. Esperar breve tiempo (sin verificación de estado)
-              echo "⏳ Esperando 10 segundos para procesamiento inicial..."
-              sleep(time: 10, unit: 'SECONDS')
-
-              // 5. Configuración de entorno
-              writeFile file: 'eb-options.json', text: """
-              [
-                {
-                  "Namespace": "aws:elasticbeanstalk:application:environment",
-                  "OptionName": "NODE_ENV",
-                  "Value": "production"
-                },
-                {
-                  "Namespace": "aws:elasticbeanstalk:environment",
-                  "OptionName": "EnvironmentType",
-                  "Value": "SingleInstance"
-                }
-              ]"""
-
-              // 6. Crear o actualizar entorno directamente
-              echo "🔄 Creando/actualizando entorno..."
-              sh """
-                aws elasticbeanstalk create-environment \
-                  --application-name "${APP_NAME}" \
-                  --environment-name "${ENV_NAME}" \
-                  --solution-stack-name "${STACK_NAME}" \
-                  --version-label "${VERSION_LABEL}" \
-                  --option-settings file://eb-options.json \
-                  || aws elasticbeanstalk update-environment \
-                    --environment-name "${ENV_NAME}" \
-                    --version-label "${VERSION_LABEL}" \
-                    --option-settings file://eb-options.json
-              """
-
-              // 7. Esperar a que el entorno esté listo
-              echo "⏳ Esperando a que el entorno esté listo..."
-              sh """
-                aws elasticbeanstalk wait environment-updated \
-                  --environment-name "${ENV_NAME}"
-              """
-
-              // 8. Obtener URL del entorno
-              def envUrl = sh(
-                script: """
-                  aws elasticbeanstalk describe-environments \
-                    --environment-names "${ENV_NAME}" \
-                    --query "Environments[0].CNAME" \
-                    --output text
-                """,
-                returnStdout: true
-              ).trim()
-              
-              echo "✅ Despliegue completado exitosamente"
-              echo "🌐 URL del entorno: http://${envUrl}"
-
-            } catch (Exception e) {
-              echo "❌ Error durante el despliegue: ${e.message}"
-              error "❌ Error en despliegue AWS: ${e.message}"
             }
+
+            echo "🔄 Actualizando entorno..."
+            writeFile file: 'eb-options.json', text: '''
+            [
+              {
+                "Namespace": "aws:elasticbeanstalk:application:environment",
+                "OptionName": "NODE_ENV",
+                "Value": "production"
+              }
+            ]
+            '''
+            sh """
+              aws elasticbeanstalk update-environment \
+              --environment-name ${ENV_NAME} \
+              --version-label ${VERSION_LABEL} \
+              --option-settings file://eb-options.json \
+              --region ${AWS_REGION}
+            """
           }
         }
       }
@@ -177,15 +107,15 @@ pipeline {
   }
 
   post {
-    always {
-      archiveArtifacts artifacts: '*.tar.gz', onlyIfSuccessful: false
-      cleanWs()
+    success {
+      echo '✅ Despliegue completado exitosamente.'
     }
     failure {
-      echo "❌ Pipeline falló - Revisar logs"
+      echo '❌ Error en despliegue AWS: revisar logs.'
     }
-    success {
-      echo "✅ Despliegue exitoso"
+    always {
+      archiveArtifacts artifacts: '*.tar.gz', fingerprint: true
+      cleanWs()
     }
   }
 }
