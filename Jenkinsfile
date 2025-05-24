@@ -45,7 +45,9 @@ pipeline {
             tar --exclude=*.tar.gz --exclude=.git --exclude=node_modules -czf ${ARCHIVE_NAME} .
             set -e
           '''
-          sh "echo 📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: $(du -h ${ARCHIVE_NAME} | cut -f1))"
+          sh '''
+            echo "📦 Archivo ${ARCHIVE_NAME} creado (Tamaño: $(du -h ${ARCHIVE_NAME} | cut -f1))"
+          '''
         }
       }
     }
