@@ -7,6 +7,7 @@ const { BlobServiceClient } = require('@azure/storage-blob');
 const sharp = require('sharp');
 const { OAuth2Client } = require("google-auth-library");
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+const { getLocationCatalog, LocationError } = require('../services/locationCatalog');
 
 const {
   sendVerificationEmail,
@@ -1490,6 +1491,13 @@ async function getProfileProgress(conn, clientId) {
 exports.registerWithVerification = async (req, res) => {
   let conn = null;
   try {
+    // Older mobile clients may omit location. When supplied, validate it before
+    // opening a database transaction and derive names from the trusted catalog.
+    const body = req.body || {};
+    const registrationLocation = Object.prototype.hasOwnProperty.call(body, 'location')
+      ? getLocationCatalog().canonicalizeLocation(body.location)
+      : undefined;
+
     // Obtener conexión con timeout para evitar bloqueos
     conn = await pool.getConnection();
 
@@ -1522,7 +1530,9 @@ exports.registerWithVerification = async (req, res) => {
 
     // Verificar usuario existente (solo lectura, no necesita transacción)
     const [existingUsers] = await conn.execute(
-      'SELECT id, is_verified, metadata FROM users WHERE email = ?',
+      registrationLocation
+        ? 'SELECT id, is_verified, metadata, password FROM users WHERE email = ?'
+        : 'SELECT id, is_verified, metadata FROM users WHERE email = ?',
       [correo]
     );
 
@@ -1531,6 +1541,15 @@ exports.registerWithVerification = async (req, res) => {
 
       // Usuario existe pero no verificado → reenviar código
       if (!existing.is_verified) {
+        // A retry may correct location only after proving knowledge of the
+        // original password. Otherwise keep the same generic resend behavior.
+        if (registrationLocation && typeof existing.password === 'string' &&
+            await bcrypt.compare(clave, existing.password)) {
+          await conn.execute(
+            `UPDATE users SET metadata = JSON_SET(COALESCE(metadata, '{}'), '$.location', JSON_EXTRACT(?, '$')) WHERE id = ? AND is_verified = 0`,
+            [JSON.stringify(registrationLocation), existing.id]
+          );
+        }
         const code = generateOTP();
         await saveVerificationCode(existing.id, correo, code, 'email_verification', conn);
         await sendVerificationEmail(correo, code, usuario);
@@ -1551,7 +1570,11 @@ exports.registerWithVerification = async (req, res) => {
     // Crear nuevo usuario
     const hashedPassword = await bcrypt.hash(clave, 10);
     const now = new Date();
-    const metadata = JSON.stringify({ auth_provider: 'local', registration_completed: false });
+    const metadata = JSON.stringify({
+      auth_provider: 'local',
+      registration_completed: false,
+      ...(registrationLocation ? { location: registrationLocation } : {}),
+    });
 
     const [userResult] = await conn.execute(
       'INSERT INTO users (email, name, password, status, user_type, is_verified, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -1578,6 +1601,9 @@ exports.registerWithVerification = async (req, res) => {
     });
 
   } catch (error) {
+    if (error instanceof LocationError) {
+      return res.status(error.status).json({ success: false, message: error.message, code: error.code, field: error.field });
+    }
     // Rollback seguro
     if (conn) {
       try {
@@ -1588,7 +1614,8 @@ exports.registerWithVerification = async (req, res) => {
       }
     }
 
-    console.error('Error en registro:', error);
+    // Database errors can contain SQL parameters, including private addresses.
+    console.error('Error en registro:', error.code || 'REGISTRATION_FAILED');
 
     // Manejo de errores específicos
     if (error.code === 'ER_DUP_ENTRY') {
@@ -1601,7 +1628,7 @@ exports.registerWithVerification = async (req, res) => {
       return res.status(500).json({ success: false, message: 'Error de conexion con la base de datos. Intenta de nuevo.' });
     }
 
-    res.status(500).json({ success: false, message: 'Error al registrar', error: error.message });
+    res.status(500).json({ success: false, message: 'Error al registrar' });
 
   } finally {
     // Liberar conexión SIEMPRE, incluso si hay error
@@ -1674,8 +1701,9 @@ exports.verifyEmail = async (req, res) => {
     });
   } catch (error) {
     await conn.rollback();
-    console.error('Error verificando email:', error);
-    res.status(500).json({ success: false, message: 'Error al verificar el codigo', error: error.message });
+    // Full metadata now contains location; never return or log SQL/error data.
+    console.error('Error verificando email:', error.code || 'EMAIL_VERIFICATION_FAILED');
+    res.status(500).json({ success: false, message: 'Error al verificar el codigo' });
   } finally { if (conn) conn.release(); }
 };
 
