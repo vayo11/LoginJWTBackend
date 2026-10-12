@@ -3,344 +3,1787 @@ const bcrypt = require('bcryptjs');
 const pool = require('../config/db');
 const { jwtSecret, jwtExpiresIn } = require('../config/jwt');
 const axios = require("axios");
+const { BlobServiceClient } = require('@azure/storage-blob');
+const sharp = require('sharp');
+const { OAuth2Client } = require("google-auth-library");
+const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
+const {
+  sendVerificationEmail,
+  sendPasswordResetEmail,
+  sendWelcomeEmail,
+  sendUpgradeEmail
+} = require('../services/emailService');
+const { generateOTP, getExpiryDate } = require('../utils/codeGenerator');
 
+// Configuracion de Azure Blob Storage
+const blobServiceClient = BlobServiceClient.fromConnectionString(process.env.AZURE_STORAGE_CONNECTION_STRING);
+const containerClient = blobServiceClient.getContainerClient("autimophotos11");
+
+async function uploadPhoto(file, prefix) {
+  const optimizedPhoto = await sharp(file.buffer)
+    .resize(500, 500)
+    .jpeg({ quality: 80 })
+    .toBuffer();
+
+  const blobName = `${prefix}-${Date.now()}.jpg`;
+  const blockBlobClient = containerClient.getBlockBlobClient(blobName);
+  await blockBlobClient.upload(optimizedPhoto, optimizedPhoto.length);
+  return blockBlobClient.url;
+}
+
+function parseJSONField(field) {
+  if (!field || field === 'null' || field === 'undefined') return null;
+  if (typeof field === 'object') return field;
+  if (typeof field === 'string') {
+    try {
+      if (field.startsWith('[') || field.startsWith('{')) return JSON.parse(field);
+      return [field];
+    } catch (error) {
+      console.warn(`Error parseando campo ${field}:`, error.message);
+      return [field];
+    }
+  }
+  return null;
+}
+
+// Helper para obtener/parsear metadata JSON de users
+async function getUserMetadata(userId, conn) {
+  const [rows] = await conn.execute('SELECT metadata, settings FROM users WHERE id = ?', [userId]);
+  if (rows.length === 0) return {};
+  return {
+    metadata: parseJSONField(rows[0].metadata) || {},
+    settings: parseJSONField(rows[0].settings) || {}
+  };
+}
+
+async function updateUserMetadata(userId, metadata, conn) {
+  const metaStr = JSON.stringify(metadata);
+  await conn.execute('UPDATE users SET metadata = ? WHERE id = ?', [metaStr, userId]);
+}
+
+// Helper para obtener suscripcion activa/trial
+async function getUserSubscription(userId, conn) {
+  const [rows] = await conn.execute(`
+    SELECT s.*, sp.nombre as plan_name 
+    FROM subscriptions s 
+    LEFT JOIN subscription_plans sp ON s.plan_id = sp.id 
+    WHERE s.user_id = ? AND s.estado IN ('trial', 'activa') 
+    ORDER BY s.created_at DESC LIMIT 1
+  `, [userId]);
+  return rows.length > 0 ? rows[0] : null;
+}
+
+// Helper para crear suscripcion trial
+async function createTrialSubscription(userId, conn) {
+  const trialEnd = new Date();
+  trialEnd.setDate(trialEnd.getDate() + 3);
+
+  const [plans] = await conn.execute('SELECT id FROM subscription_plans WHERE is_active = 1 LIMIT 1');
+
+  if (plans.length === 0) {
+    throw new Error('No hay planes de suscripcion activos. Contacta al administrador.');
+  }
+
+  const planId = plans[0].id;
+
+  await conn.execute(`
+    INSERT INTO subscriptions (user_id, plan_id, estado, fecha_inicio, fecha_fin, billing_cycle, terms_accepted, cancel_at_period_end) 
+    VALUES (?, ?, 'trial', NOW(), ?, 'mensual', ?, 0)
+  `, [userId, planId, trialEnd, JSON.stringify({ accepted: false })]);
+
+  return trialEnd;
+}
+
+// ============================================================
+// 🔑 HELPERS OTP (usando verification_codes en MySQL)
+// ============================================================
+
+async function saveVerificationCode(userId, email, code, type = 'email_verification', conn) {
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutos
+
+  // Invalidar códigos anteriores del mismo tipo
+  await conn.execute(
+    'UPDATE verification_codes SET used = 1 WHERE user_id = ? AND type = ? AND used = 0',
+    [userId, type]
+  );
+
+  // Insertar nuevo código
+  await conn.execute(`
+    INSERT INTO verification_codes (user_id, email, code, type, expires_at, used)
+    VALUES (?, ?, ?, ?, ?, 0)
+  `, [userId, email, code, type, expiresAt]);
+
+  return expiresAt;
+}
+
+async function verifyCode(email, code, type = 'email_verification', conn) {
+  const [rows] = await conn.execute(`
+    SELECT * FROM verification_codes 
+    WHERE email = ? AND code = ? AND type = ? AND used = 0 AND expires_at > NOW()
+    ORDER BY created_at DESC LIMIT 1
+  `, [email, code, type]);
+
+  if (rows.length === 0) return null;
+
+  // Marcar como usado
+  await conn.execute(
+    'UPDATE verification_codes SET used = 1 WHERE id = ?',
+    [rows[0].id]
+  );
+
+  return rows[0];
+}
+
+async function invalidateUserCodes(userId, type, conn) {
+  await conn.execute(
+    'UPDATE verification_codes SET used = 1 WHERE user_id = ? AND type = ? AND used = 0',
+    [userId, type]
+  );
+}
+
+// ============================================================
+// LOGIN
+// ============================================================
 exports.login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    // Validación básica
-    if (!email || !password) {
-      return res.status(400).json({ message: 'Email y contraseña son requeridos' });
-    }
-
-    // 1. Buscar usuario en la base de datos
     const [users] = await pool.query(
-      'SELECT id, name, email, password, status FROM users WHERE email = ?',
-      [email]
+      'SELECT * FROM users WHERE email = ? AND status = ? AND is_verified = 1',
+      [email, 'active']
     );
 
     if (users.length === 0) {
-      return res.status(401).json({ message: 'Credenciales inválidas' });
+      return res.status(401).json({ success: false, message: 'Credenciales invalidas' });
     }
 
     const user = users[0];
+    const userMeta = parseJSONField(user.metadata) || {};
 
-    // 2. Verificar estado del usuario
-    if (!user.status) {
-      return res.status(403).json({ message: 'Usuario desactivado' });
+    const subscription = await getUserSubscription(user.id, pool);
+    const now = new Date();
+    let subscriptionStatus = 'none';
+    let trialEndDate = null;
+    let subscriptionExpiresAt = null;
+    let planName = 'free';
+
+    if (subscription) {
+      planName = subscription.plan_name || 'free';
+      subscriptionExpiresAt = subscription.fecha_fin;
+      if (subscription.estado === 'trial' && new Date(subscription.fecha_fin) > now) {
+        subscriptionStatus = 'trial';
+        trialEndDate = subscription.fecha_fin;
+      } else if (['active', 'activa'].includes(subscription.estado) && new Date(subscription.fecha_fin) > now) {
+        subscriptionStatus = 'active';
+      }
     }
 
-    // 3. Verificar contraseña
-    const isPasswordValid = await bcrypt.compare(password, user.password);
-    if (!isPasswordValid) {
-      return res.status(401).json({ message: 'Credenciales inválidas' });
-    }
+    const validPassword = await bcrypt.compare(password, user.password);
+    if (!validPassword) return res.status(401).json({ success: false, message: 'Credenciales invalidas' });
 
-    // 4. Obtener roles del usuario
-    const [roles] = await pool.query(`
-      SELECT r.name, r.permissions 
-      FROM UserRoles ur
-      JOIN roles r ON ur.role_id = r.id
-      WHERE ur.user_id = ?
-    `, [user.id]);
+    const userRole = user.user_type;
 
-    // 5. Verificar si es primer login (auditoría)
-    const [loginAudit] = await pool.query(
-      'SELECT COUNT(*) as count FROM login_audit WHERE user_id = ?',
+    let therapistName = null, therapistSpecialty = null, assignmentId = null, assignedTherapistId = null;
+    const [children] = await pool.query(
+      'SELECT id, assigned_therapist_id FROM client_profiles WHERE user_id = ? LIMIT 1',
       [user.id]
     );
-    const requiresProfile = loginAudit[0].count === 0;
 
-    // 6. Registrar el login en auditoría
-    await pool.query(
-      'INSERT INTO login_audit (user_id, login_date, ip_address) VALUES (?, NOW(), ?)',
-      [user.id, req.ip || 'unknown'] // Usar 'unknown' si req.ip no está disponible
-    );
-
-    // 7. Preparar datos para el token
-    const userRoles = roles.map(role => role.name);
-    const permissions = roles.flatMap(role => {
-      try {
-        return typeof role.permissions === 'string' ? 
-          JSON.parse(role.permissions) : 
-          role.permissions;
-      } catch (e) {
-        console.error('Error parsing permissions:', e);
-        return [];
+    if (children.length > 0 && children[0].assigned_therapist_id) {
+      assignedTherapistId = children[0].assigned_therapist_id;
+      const [therapists] = await pool.query(
+        'SELECT name, metadata FROM users WHERE id = ? AND user_type = ?',
+        [assignedTherapistId, 'therapist']
+      );
+      if (therapists.length > 0) {
+        therapistName = therapists[0].name;
+        const tMeta = parseJSONField(therapists[0].metadata) || {};
+        therapistSpecialty = tMeta.specialty || null;
       }
+      assignmentId = children[0].id;
+    }
+
+    const registrationCompleted = userMeta.registration_completed === true || userMeta.registration_completed === 1;
+
+    const token = jwt.sign({
+      id: user.id, email: user.email, name: user.name, role: userRole, user_type: userRole,
+      plan: planName, subscription_status: subscriptionStatus,
+      subscription_expires_at: subscriptionExpiresAt ? subscriptionExpiresAt.toISOString() : null,
+      trial_end_date: trialEndDate ? trialEndDate.toISOString() : null,
+      assigned_therapist_id: assignedTherapistId,
+      therapist_name: therapistName, therapist_specialty: therapistSpecialty, assignment_id: assignmentId,
+      registration_completed: registrationCompleted,
+      requires_profile: !registrationCompleted,
+    }, process.env.JWT_SECRET, { expiresIn: '24h' });
+
+    const userData = {
+      id: user.id, name: user.name, email: user.email, role: userRole, user_type: userRole,
+      profile_pic: user.profile_pic, status: user.status, is_verified: user.is_verified,
+      registration_completed: registrationCompleted, plan: planName,
+      subscription_status: subscriptionStatus, trial_end_date: trialEndDate ? trialEndDate.toISOString() : null,
+      assigned_therapist_id: assignedTherapistId, therapist_name: therapistName,
+      therapist_specialty: therapistSpecialty, assignmentId: assignmentId,
+    };
+
+    if (userRole === 'therapist') {
+      const tMeta = parseJSONField(user.metadata) || {};
+      userData.therapistInfo = {
+        specialty: tMeta.specialty || null,
+        license: tMeta.license || null,
+        rating: tMeta.rating || null,
+        is_active: tMeta.is_active !== false,
+        max_patients: tMeta.max_patients || null
+      };
+    }
+
+    res.json({ success: true, message: 'Login exitoso', token, user: userData });
+  } catch (err) {
+    console.error('Error login:', err);
+    res.status(500).json({ success: false, message: 'Error del servidor' });
+  }
+};
+
+// ============================================================
+// CHILDREN - EXPONE TODOS LOS CAMPOS RICOS
+// ============================================================
+exports.children = async (req, res) => {
+  const parentId = req.user.id;
+  try {
+    console.log('Solicitando ninos para parentId:', parentId);
+
+    const [children] = await pool.query(`
+      SELECT cp.*, nd.nombre as nivel_nombre, nd.descripcion as nivel_descripcion
+      FROM client_profiles cp
+      LEFT JOIN niveles_desarrollo nd ON cp.nivel_desarrollo_id = nd.id
+      WHERE cp.user_id = ?
+    `, [parentId]);
+
+    console.log('Ninos encontrados:', children.length);
+
+    const parsedChildren = children.map(child => {
+      const parseSafeJSON = (field, defaultValue = {}) => {
+        if (!field) return defaultValue;
+        try { return typeof field === 'string' ? JSON.parse(field) : field; }
+        catch (e) { return defaultValue; }
+      };
+
+      const detalles = parseSafeJSON(child.detalles);
+      const comunicacion = parseSafeJSON(child.comunicacion);
+      const objetivos = parseSafeJSON(child.objetivos);
+      const sensory = parseSafeJSON(child.sensory);
+      const motor = parseSafeJSON(child.motor);
+      const social = parseSafeJSON(child.social);
+      const familia = parseSafeJSON(child.familia);
+      const areasTrabajo = parseSafeJSON(child.areas_trabajo, []);
+
+      const diagnostico = child.diagnostico_principal || 'Por determinar';
+
+      return {
+        id: child.id,
+        client_id: child.id,
+        nombre: child.nombre_nino,
+        age: child.edad_cronologica_meses,
+        nivel: child.nivel_desarrollo_id,
+        nivel_nombre: child.nivel_nombre,
+        profile_pic: child.profile_pic || null,
+        avatar_emoji: child.avatar_emoji,
+        avatar_name: child.avatar_name,
+        avatar_category: child.avatar_category,
+        sexo: detalles.sexo || 'No especificado',
+        idiomas: detalles.idiomas || ['No especificado'],
+        nivelEducativo: detalles.education_level || 'No especificado',
+        diagnostico,
+        diagnostico_principal: child.diagnostico_principal,
+        diagnostico_secundario: child.diagnostico_secundario,
+        edad_diagnostico: detalles.diagnosis_age,
+
+        // ⭐ MOTOR
+        motor: motor,
+        desarrollo_motor: motor.grueso || motor.desarrollo || '',
+        motor_fino: motor.fino || '',
+
+        // ⭐ COMUNICACIÓN (estructurado + campos planos para compatibilidad)
+        comunicacion: comunicacion,
+        forma_comunicacion: comunicacion.forma || comunicacion.forma_principal || '',
+        comprension_verbal: comunicacion.comprension_verbal || comunicacion.comprension_receptiva || '',
+        emision_verbal: comunicacion.emision_verbal || comunicacion.emision_expresiva || '',
+        usa_pecs: comunicacion.usa_pecs,
+        nivel_pecs: comunicacion.nivel_pecs,
+        desarrollo_lenguaje: comunicacion.desarrollo_lenguaje || '',
+
+        // ⭐ SOCIAL
+        social: social,
+        desarrollo_social: social.nivel || social.desarrollo || '',
+
+        // ⭐ OBJETIVOS (estructurado)
+        objetivos: objetivos,
+        meta_principal: objetivos.main_goal || objetivos.meta_principal || '',
+        logro_prioritario: objetivos.priority_achievement || objetivos.logro_prioritario || '',
+        preferencias_sensoriales: sensory.preferencias || objetivos.preferencias_sensoriales || '',
+        sensibilidades: sensory.sensibilidades || objetivos.sensibilidades || '',
+
+        // ⭐ SENSORIAL
+        sensory: sensory,
+        respuesta_cambios: sensory.response_to_changes,
+
+        // ⭐ DETALLES/CONTEXTO
+        detalles: detalles,
+        comportamientos_desafiantes: detalles.challenging_behaviors || detalles.comportamientos || [],
+        dispositivos_apoyo: detalles.support_devices,
+        nivel_autonomia: detalles.autonomy_level,
+        asiste_escuela: detalles.attends_school || detalles.asiste_escuela || '',
+        tipo_escuela: detalles.school_type || detalles.tipo_centro || '',
+        hermanos_condicion: familia.siblings_with_conditions || detalles.hermanos_condicion,
+        cuidadores: {
+          nombre: child.tutor_nombre,
+          email: child.tutor_email,
+          telefono: child.tutor_telefono,
+          parentesco: child.tutor_parentesco
+        },
+        horarios_disponibles: detalles.available_schedules || detalles.horarios_dificiles,
+        usa_tecnologia: detalles.uses_technology,
+        tiempo_pantalla: detalles.screen_time,
+
+        // ⭐ CAMPOS RICOS - OBJETIVOS
+        motivadores: objetivos.motivadores || [],
+        recompensas: objetivos.recompensas || [],
+        nivel_apoyo: objetivos.nivel_apoyo || '',
+        generalizacion: objetivos.generalizacion || '',
+        preocupacion_inmediata: objetivos.preocupacion_inmediata || '',
+        fortalezas_nino: objetivos.fortalezas_nino || '',
+        areas_dificultad: objetivos.areas_dificultad || [],
+        que_no_funciona: objetivos.que_no_funciona || '',
+
+        // ⭐ CAMPOS RICOS - COMUNICACIÓN
+        forma_principal: comunicacion.forma_principal || comunicacion.forma || '',
+        formas_secundarias: comunicacion.formas_secundarias || [],
+        comprension_receptiva: comunicacion.comprension_receptiva || '',
+        emision_expresiva: comunicacion.emision_expresiva || '',
+        vocabulario_aprox: comunicacion.vocabulario_aprox || comunicacion.vocabulario_aproximado || '',
+        frases_tipicas: comunicacion.frases_tipicas || '',
+        comunicacion_funcional: comunicacion.comunicacion_funcional || [],
+        ecolalia: comunicacion.ecolalia || '',
+        no_verbal: comunicacion.no_verbal || [],
+        estrategias_funcionan: comunicacion.estrategias_funcionan || '',
+        dificultades_comunicacion: comunicacion.dificultades_comunicacion || '',
+        inicia_interaccion: comunicacion.inicia_interaccion || '',
+        entiende_metaforas: comunicacion.entiende_metaforas || '',
+
+        // ⭐ CAMPOS RICOS - CONTEXTO
+        terapias_actuales: detalles.terapias_actuales || [],
+        profesionales: detalles.profesionales || '',
+        idiomas_casa: detalles.idiomas_casa || [],
+        rutina_diaria: detalles.rutina_diaria || '',
+        horarios_dificiles: detalles.horarios_dificiles || '',
+        tecnologia_casa: detalles.tecnologia_casa || [],
+        apoyo_familiar: detalles.apoyo_familiar || '',
+        red_apoyo: detalles.red_apoyo || '',
+        situacion_actual: detalles.situacion_actual || '',
+        cambios_recientes: detalles.cambios_recientes || '',
+
+        // ⭐ CAMPOS RICOS - CLÍNICO
+        autonomia: detalles.autonomia || [],
+        alimentacion: detalles.alimentacion || '',
+        sueno: detalles.sueno || '',
+        eliminacion: detalles.eliminacion || '',
+        medicacion: detalles.medicacion || '',
+        condiciones_medicas: detalles.condiciones_medicas || '',
+        alergias: detalles.alergias || '',
+        sensibilidad_sensorial: detalles.sensibilidad_sensorial || sensory.sensibilidades || '',
+        estrategias_regulacion: detalles.estrategias_regulacion || '',
+        antecedentes_medicos: detalles.antecedentes_medicos || '',
+
+        intereses: detalles.interests,
+        atencion: detalles.attention_span,
+        tiene_detalles_completos: !!detalles.sexo,
+        areas_trabajo: areasTrabajo,
+        areas_trabajo_count: areasTrabajo.length,
+        onboarding_completado: child.onboarding_completado === 1,
+        progreso_onboarding: child.progreso_onboarding
+      };
     });
 
-    // 8. Generar token JWT
-    const token = jwt.sign(
-      {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        roles: userRoles,
-        permissions
-      },
-      jwtSecret,
-      { expiresIn: jwtExpiresIn }
-    );
-
-    // 9. Responder con el token y flag de perfil requerido
     res.json({
       success: true,
-      token,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        roles: userRoles
-      },
-      requiresProfile // Flag para el frontend
+      children: parsedChildren,
+      count: parsedChildren.length
     });
-
   } catch (error) {
-    console.error('Error en login:', error);
-    res.status(500).json({ 
+    console.error('Error obteniendo children:', error);
+    res.status(500).json({
       success: false,
-      message: 'Error en el servidor' 
+      message: 'Error al obtener los datos de los ninos'
     });
   }
 };
 
-exports.register = async (req, res) => {
-  const conn = await pool.getConnection();
-  await conn.beginTransaction();
-
+exports.markExplanationAsSeen = async (req, res) => {
   try {
-    // Extraer y validar datos
-    const { correo, usuario, clave } = req.body;
-    
-    // Validaciones más estrictas
-    if (!correo || !usuario || !clave) {
-      return res.status(400).json({ 
-        success: false,
-        message: 'Todos los campos son obligatorios' 
-      });
-    }
-
-    // Validar formato de email
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
-      return res.status(400).json({
-        success: false,
-        message: 'El formato del correo electrónico es inválido'
-      });
-    }
-
-    // Validar longitud mínima de contraseña
-    if (clave.length < 8) {
-      return res.status(400).json({
-        success: false,
-        message: 'La contraseña debe tener al menos 8 caracteres'
-      });
-    }
-
-    const hashedPassword = await bcrypt.hash(clave, 10);
-
-    // 1. Insertar en Users - asegurando que ningún campo sea undefined
-    const [userResult] = await conn.execute(
-      `INSERT INTO Users (email, usersistema, password , name) VALUES (?, ?, ?, ?)`,
-      [
-        correo || null,    // Si es undefined, se convierte a null
-        usuario || null,   // Si es undefined, se convierte a null
-        hashedPassword,
-        usuario || 'Nombre no proporcionado' 
-      ]
-    );
-
-    const userId = userResult.insertId;
-
-    // 2. Asignar rol de padre
-    await conn.execute(
-      `INSERT INTO UserRoles (user_id, role_id) VALUES (?, ?)`,
-      [userId, 3] // rol 3 = padre
-    );
-
-    await conn.commit();
-    
-    // Generar token
-    const token = jwt.sign(
-      { 
-        id: userId, 
-        email: correo, 
-        username: usuario, 
-        roles: ['parent'] 
-      },
-      process.env.JWT_SECRET,
-      { expiresIn: '1h' }
-    );
-
-    res.json({ 
-      success: true,
-      message: "Registro exitoso. Completa tu perfil.", 
-      token,
-      requiresProfile: true
-    });
-
-  } catch (error) {
-    await conn.rollback();
-    console.error('Error en registro:', error);
-    
-    if (error.code === 'ER_DUP_ENTRY') {
-      return res.status(400).json({ 
-        success: false,
-        message: 'El correo o usuario ya está registrado' 
-      });
-    }
-    
-    res.status(500).json({ 
-      success: false,
-      message: 'Error al registrar',
-      error: error.message 
-    });
-  } finally {
-    if (conn) conn.release();
-  }
-};
-
-// Nuevo endpoint para completar perfil
-exports.completeProfile = async (req, res) => {
-  const conn = await pool.getConnection();
-
-  let clientId;
-  let isNewClient = false;
-
-  try {
-    await conn.beginTransaction();
-
     const userId = req.user.id;
-    const { nombre, telefono, direccion, tipoDocumento, numeroDocumento, 
-            nombrePaciente, edad, diagnostico: condicionId, nivel } = req.body;
+    const { explanationType = 'therapy' } = req.body;
 
-    if (!nombrePaciente || !edad || !condicionId || !nivel) {
-      throw new Error('Datos requeridos incompletos');
-    }
+    const { settings } = await getUserMetadata(userId, pool);
+    const explanations = settings.explanations_seen || {};
+    explanations[explanationType] = new Date().toISOString();
+    settings.explanations_seen = explanations;
 
-    // Guardar datos básicos
-    await Promise.all([
-      conn.execute('UPDATE Users SET name = ? WHERE id = ?', [nombre, userId]),
-      conn.execute(`
-        INSERT INTO Parents (user_id, phone, address)
-        VALUES (?, ?, ?)
-        ON DUPLICATE KEY UPDATE phone = VALUES(phone), address = VALUES(address)
-      `, [userId, telefono, direccion])
-    ]);
+    const settingsStr = JSON.stringify(settings);
+    await pool.query('UPDATE users SET settings = ? WHERE id = ?', [settingsStr, userId]);
 
-    // Buscar o crear cliente
-    const [existingClient] = await conn.execute(
-      `SELECT id FROM Clients WHERE parent_id = ? AND name = ?`,
-      [userId, nombrePaciente]
-    );
-
-    if (existingClient.length > 0) {
-      clientId = existingClient[0].id;
-      await conn.execute(`
-        UPDATE Clients SET age = ?, id_condicion = ?, nivel = ? WHERE id = ?
-      `, [edad, condicionId, nivel, clientId]);
-    } else {
-      const [clientResult] = await conn.execute(`
-        INSERT INTO Clients (name, age, id_condicion, parent_id, nivel)
-        VALUES (?, ?, ?, ?, ?)`,
-        [nombrePaciente, edad, condicionId, userId, nivel]
-      );
-      clientId = clientResult.insertId;
-      isNewClient = true;
-    }
-
-    // ✅ Confirmar todo ANTES de hacer llamadas externas
-    await conn.commit();
+    res.json({ success: true, message: 'Explicacion marcada como vista' });
   } catch (error) {
-    await conn.rollback();
-    conn.release();
-    console.error('Error en completeProfile (DB):', error);
-    return res.status(500).json({ success: false, message: error.message });
-  } finally {
-    conn.release();
-  }
-
-  // 👇 Llamadas externas fuera de transacción
-  try {
-    console.log("--------------------------------------")
-    const asignarTerapiaResponse = await axios.post('http://localhost:5003/api/asignar-terapia', {
-      client_id: clientId
-    });
-    console.log("--------------270------------------------")
-    console.log(asignarTerapiaResponse.data)
-    let terapia =asignarTerapiaResponse.data.terapia
-    if (asignarTerapiaResponse.data.status !== 'success') {
-      console.log("--------------277------------------------")
-      throw new Error('Error al asignar terapia: ' + (asignarTerapiaResponse.data.message || ''));
-    }
-    console.log("--------------280------------------------")
-    const terapiaResponse = await axios.post('http://localhost:5003/api/terapia-completa', {
-      client_id: clientId,
-      terapia: terapia
-    });
-    console.log("--------------285------------------------")
-    const { terapia_actual, rutina_diaria, explicacion } = terapiaResponse.data;
-    // ✅ Devolver resultado al frontend
-    return res.json({
-      success: true,
-      terapia: {
-        nombre: terapia_actual.nombre,
-        descripcion: terapia_actual.descripcion,
-        explicacion,
-        actividades: rutina_diaria.map(a => ({
-          nombre: a.actividad,
-          hora: a.hora_recomendada,
-          tipo: a.tipo,
-          objetivo: a.objetivo
-        }))
-      },
-      clientId,
-      isNewClient
-    });
-
-  } catch (error) {
-    console.error('Error en llamadas externas:', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Error al asignar terapia',
-    });
+    console.error('Error marcando explicacion:', error);
+    res.status(500).json({ success: false, message: 'Error del servidor' });
   }
 };
-
-
 
 exports.forgotPassword = async (req, res) => {
   const { email } = req.body;
-
   try {
-    const [rows] = await db.execute(`SELECT * FROM Users WHERE email = ?`, [email]);
+    const [rows] = await pool.execute('SELECT * FROM users WHERE email = ?', [email]);
     if (rows.length === 0) return res.status(404).json({ message: 'Email no encontrado' });
-
     const token = jwt.sign({ email }, process.env.JWT_SECRET, { expiresIn: '15m' });
-
-    // Aquí deberías enviar el token por correo electrónico al usuario (pendiente)
     res.json({ message: 'Token generado', reset_token: token });
-
   } catch (error) {
     console.error('Error al generar token:', error);
     res.status(500).json({ message: 'Error interno', error: error.message });
   }
 };
 
+exports.google = async (req, res) => {
+  const conn = await pool.getConnection();
+  await conn.beginTransaction();
+  try {
+    console.log("BODY recibido:", req.body);
+    const { token } = req.body;
+    if (!token) { await conn.rollback(); return res.status(400).json({ success: false, message: "Token no recibido" }); }
+
+    const ticket = await client.verifyIdToken({ idToken: token, audience: process.env.GOOGLE_CLIENT_ID });
+    const payload = ticket.getPayload();
+    console.log("Payload verificado:", payload);
+    const { email, given_name = "", family_name = "", name, picture } = payload;
+    let username = `${given_name}${family_name}`.replace(/\s+/g, "").toLowerCase();
+
+    const [rows] = await conn.execute(
+      `SELECT u.id, u.email, u.name, u.user_type, u.is_verified, u.profile_pic, u.created_at, u.metadata 
+       FROM users u WHERE u.email = ?`,
+      [email]
+    );
+
+    if (rows.length > 0) {
+      const existingUser = rows[0];
+      const existingMeta = parseJSONField(existingUser.metadata) || {};
+
+      if (!existingMeta.auth_provider || existingMeta.auth_provider === "local") {
+        await conn.rollback();
+        return res.status(400).json({ success: false, message: "Este correo ya esta registrado. Inicie sesion normalmente." });
+      }
+
+      const pendingActions = existingMeta.pending_actions || [];
+      const termsAccepted = !pendingActions.includes('accept_terms');
+
+      const [clients] = await conn.execute(
+        'SELECT id, nombre_nino, edad_cronologica_meses, nivel_desarrollo_id FROM client_profiles WHERE user_id = ?',
+        [existingUser.id]
+      );
+
+      let redirectTo = '/dashboard', requiresExplanation = false;
+      const requiresProfile = !existingMeta.registration_completed;
+      if (requiresProfile) redirectTo = '/quick-profile';
+      else if (clients.length > 0) { redirectTo = '/therapy-explanation'; requiresExplanation = true; }
+
+      const tokenJwt = jwt.sign({
+        id: existingUser.id,
+        email: existingUser.email,
+        username,
+        roles: ["parent"],
+        registration_completed: !!existingMeta.registration_completed,
+        requiresProfile,
+        requiresExplanation,
+        hasClients: clients.length > 0
+      }, process.env.JWT_SECRET, { expiresIn: "1h" });
+
+      await conn.commit();
+      return res.json({
+        success: true,
+        message: "Login con Google exitoso",
+        token: tokenJwt,
+        user: {
+          id: existingUser.id,
+          email: existingUser.email,
+          username,
+          name: existingUser.name,
+          profile_pic: existingUser.profile_pic,
+          role: "parent",
+          auth_provider: existingMeta.auth_provider,
+          created_at: existingUser.created_at
+        },
+        profile: {
+          registration_completed: !!existingMeta.registration_completed,
+          requiresProfile,
+          requiresExplanation,
+          termsAccepted
+        },
+        clients: clients.map(c => ({
+          id: c.id,
+          name: c.nombre_nino,
+          age: c.edad_cronologica_meses,
+          nivel: c.nivel_desarrollo_id,
+          profile_pic: null
+        })),
+        actionTypes: pendingActions,
+        redirectTo,
+        metadata: {
+          clientCount: clients.length,
+          hasPendingTerms: !termsAccepted,
+          hasCompletedProfile: !!existingMeta.registration_completed,
+          loginTime: new Date().toISOString()
+        }
+      });
+    }
+
+    console.log("Creando nuevo usuario Google:", { email, username, name, picture });
+    const now = new Date();
+    const metadata = JSON.stringify({ auth_provider: "google", registration_completed: false });
+    const [userResult] = await conn.execute(
+      `INSERT INTO users (email, name, password, status, profile_pic, user_type, is_verified, metadata, created_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [email, name || "", null, 'inactive', picture || "", "parent", 1, metadata, now]
+    );
+    const userId = userResult.insertId;
+
+    await conn.execute(`INSERT INTO userroles (user_id, role_id) VALUES (?, ?)`, [userId, 3]);
+
+    const metaWithPending = JSON.stringify({
+      auth_provider: "google",
+      registration_completed: false,
+      pending_actions: ['accept_terms']
+    });
+    await conn.execute('UPDATE users SET metadata = ? WHERE id = ?', [metaWithPending, userId]);
+
+    await conn.commit();
+
+    const tokenJwt = jwt.sign({
+      id: userId,
+      email,
+      username,
+      roles: ["parent"],
+      registration_completed: false,
+      requiresProfile: true,
+      requiresExplanation: false,
+      hasClients: false
+    }, process.env.JWT_SECRET, { expiresIn: "1h" });
+
+    res.json({
+      success: true,
+      message: "Registro con Google exitoso. Completa tu perfil.",
+      token: tokenJwt,
+      user: {
+        id: userId,
+        email,
+        username,
+        name,
+        profile_pic: picture,
+        role: "parent",
+        auth_provider: "google",
+        created_at: now.toISOString()
+      },
+      profile: {
+        registration_completed: false,
+        requiresProfile: true,
+        requiresExplanation: false,
+        termsAccepted: false
+      },
+      clients: [],
+      actionTypes: ["accept_terms"],
+      redirectTo: '/complete-profile',
+      metadata: {
+        clientCount: 0,
+        hasPendingTerms: true,
+        hasCompletedProfile: false,
+        loginTime: new Date().toISOString()
+      }
+    });
+  } catch (err) {
+    await conn.rollback();
+    console.error("Error en Google auth:", err.message);
+    res.status(400).json({ success: false, error: "Google auth failed", message: err.message });
+  } finally { conn.release(); }
+};
+
+exports.facebook = async (req, res) => {
+  const conn = await pool.getConnection();
+  await conn.beginTransaction();
+  try {
+    console.log("Facebook BODY recibido:", req.body);
+    const { accessToken, userID } = req.body;
+    if (!accessToken || !userID) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: "Token de acceso o userID no recibido" });
+    }
+
+    const fbResponse = await axios.get(`https://graph.facebook.com/v19.0/me?fields=id,name,email,picture.type(large)&access_token=${accessToken}`);
+    const fbData = fbResponse.data;
+    console.log("Datos de Facebook:", fbData);
+    const { email, name, picture } = fbData;
+    if (!email) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: "No se pudo obtener el email de Facebook." });
+    }
+    const username = name.replace(/\s+/g, "").toLowerCase();
+    const profilePic = picture?.data?.url || null;
+
+    const [rows] = await conn.execute(
+      `SELECT u.id, u.email, u.name, u.user_type, u.is_verified, u.profile_pic, u.created_at, u.metadata 
+       FROM users u WHERE u.email = ?`,
+      [email]
+    );
+
+    if (rows.length > 0) {
+      const existingUser = rows[0];
+      const existingMeta = parseJSONField(existingUser.metadata) || {};
+
+      if (!existingMeta.auth_provider || existingMeta.auth_provider === "local") {
+        await conn.rollback();
+        return res.status(400).json({ success: false, message: "Este correo ya esta registrado. Inicie sesion normalmente." });
+      }
+
+      const pendingActions = existingMeta.pending_actions || [];
+      const termsAccepted = !pendingActions.includes('accept_terms');
+
+      const [clients] = await conn.execute(
+        'SELECT id, nombre_nino, edad_cronologica_meses, nivel_desarrollo_id FROM client_profiles WHERE user_id = ?',
+        [existingUser.id]
+      );
+
+      let redirectTo = '/dashboard', requiresExplanation = false;
+      const requiresProfile = !existingMeta.registration_completed;
+      if (requiresProfile) redirectTo = '/quick-profile';
+      else if (clients.length > 0) { redirectTo = '/therapy-explanation'; requiresExplanation = true; }
+
+      const tokenJwt = jwt.sign({
+        id: existingUser.id,
+        email: existingUser.email,
+        username,
+        roles: ["parent"],
+        registration_completed: !!existingMeta.registration_completed,
+        requiresProfile,
+        requiresExplanation,
+        hasClients: clients.length > 0
+      }, process.env.JWT_SECRET, { expiresIn: "1h" });
+
+      await conn.commit();
+      return res.json({
+        success: true,
+        message: "Login con Facebook exitoso",
+        token: tokenJwt,
+        user: {
+          id: existingUser.id,
+          email: existingUser.email,
+          username,
+          name: existingUser.name,
+          profile_pic: existingUser.profile_pic,
+          role: "parent",
+          auth_provider: existingMeta.auth_provider,
+          created_at: existingUser.created_at
+        },
+        profile: {
+          registration_completed: !!existingMeta.registration_completed,
+          requiresProfile,
+          requiresExplanation,
+          termsAccepted
+        },
+        clients: clients.map(c => ({
+          id: c.id,
+          name: c.nombre_nino,
+          age: c.edad_cronologica_meses,
+          nivel: c.nivel_desarrollo_id,
+          profile_pic: null
+        })),
+        actionTypes: pendingActions,
+        redirectTo,
+        metadata: {
+          clientCount: clients.length,
+          hasPendingTerms: !termsAccepted,
+          hasCompletedProfile: !!existingMeta.registration_completed,
+          loginTime: new Date().toISOString()
+        }
+      });
+    }
+
+    console.log("Creando nuevo usuario Facebook:", { email, username, name, profilePic });
+    const now = new Date();
+    const metadata = JSON.stringify({ auth_provider: "facebook", registration_completed: false });
+    const [userResult] = await conn.execute(
+      `INSERT INTO users (email, name, password, status, profile_pic, user_type, is_verified, metadata, created_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [email, name || "", null, 'inactive', profilePic, "parent", 1, metadata, now]
+    );
+    const userId = userResult.insertId;
+    await conn.execute(`INSERT INTO userroles (user_id, role_id) VALUES (?, ?)`, [userId, 3]);
+
+    const metaWithPending = JSON.stringify({
+      auth_provider: "facebook",
+      registration_completed: false,
+      pending_actions: ['accept_terms']
+    });
+    await conn.execute('UPDATE users SET metadata = ? WHERE id = ?', [metaWithPending, userId]);
+
+    await conn.commit();
+
+    const tokenJwt = jwt.sign({
+      id: userId,
+      email,
+      username,
+      roles: ["parent"],
+      registration_completed: false,
+      requiresProfile: true,
+      requiresExplanation: false,
+      hasClients: false
+    }, process.env.JWT_SECRET, { expiresIn: "1h" });
+
+    res.json({
+      success: true,
+      message: "Registro con Facebook exitoso. Completa tu perfil.",
+      token: tokenJwt,
+      user: {
+        id: userId,
+        email,
+        username,
+        name,
+        profile_pic: profilePic,
+        role: "parent",
+        auth_provider: "facebook",
+        created_at: now.toISOString()
+      },
+      profile: {
+        registration_completed: false,
+        requiresProfile: true,
+        requiresExplanation: false,
+        termsAccepted: false
+      },
+      clients: [],
+      actionTypes: ["accept_terms"],
+      redirectTo: '/complete-profile',
+      metadata: {
+        clientCount: 0,
+        hasPendingTerms: true,
+        hasCompletedProfile: false,
+        loginTime: new Date().toISOString()
+      }
+    });
+  } catch (err) {
+    await conn.rollback();
+    if (err.response?.status === 400) {
+      console.error("Token de Facebook invalido:", err.response.data);
+      return res.status(400).json({ success: false, message: "Token de Facebook invalido o expirado" });
+    }
+    console.error("Error en Facebook auth:", err.message);
+    res.status(500).json({ success: false, error: "Facebook auth failed", message: err.message });
+  } finally { conn.release(); }
+};
+
 exports.utils = async (req, res) => {
   try {
-    const [rows] = await db.execute(`SELECT id, nombre FROM Condiciones`);
-    if (rows.length === 0) return res.status(404).json({ message: 'No existen condiciones' });
-
-    const condiciones = rows.map((row) => ({
-      id: row.id,
-      nombre: row.nombre,
-    }));
-
-    res.json({ condiciones });
+    res.json({
+      success: true,
+      data: [],
+      count: 0,
+      message: 'No existe tabla de condiciones en el nuevo modelo. Use diagnostico_principal en client_profiles.'
+    });
   } catch (error) {
     console.error('Error al obtener condiciones:', error);
-    res.status(500).json({ message: 'Error interno', error: error.message });
+    res.status(500).json({ success: false, message: 'Error interno al obtener condiciones', error: error.message });
+  }
+};
+
+// ============================================================
+// UTILIDADES REDIS (sin cambios - no usan verification_codes)
+// ============================================================
+exports.paises = async (req, res) => {
+  try {
+    const data = await getRedisData('ubicaciones:paises');
+    const paises = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: paises, count: paises.length, message: 'Paises obtenidos exitosamente', source: 'redis' });
+  } catch (error) {
+    console.error('Error al obtener paises:', error.message);
+    res.status(500).json({ success: false, message: 'Error al obtener paises', error: error.message });
+  }
+};
+
+exports.paisIdDepartamentos = async (req, res) => {
+  try {
+    const { paisId } = req.params;
+    const data = await getRedisData(`ubicaciones:${paisId}:departamentos`);
+    const departamentos = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: departamentos, count: departamentos.length, message: 'Departamentos obtenidos exitosamente', source: 'redis' });
+  } catch (error) {
+    console.error('Error al obtener departamentos:', error.message);
+    res.status(500).json({ success: false, message: 'Error al obtener departamentos', error: error.message });
+  }
+};
+
+exports.departamentoIdProvincias = async (req, res) => {
+  try {
+    const { departamentoId } = req.params;
+    const data = await getRedisData(`ubicaciones:${departamentoId}:provincias`);
+    const provincias = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: provincias, count: provincias.length, message: 'Provincias obtenidas exitosamente', source: 'redis' });
+  } catch (error) {
+    console.error('Error al obtener provincias:', error.message);
+    res.status(500).json({ success: false, message: 'Error al obtener provincias', error: error.message });
+  }
+};
+
+exports.getCodigosPais = async (req, res) => {
+  try {
+    const data = await getRedisData('codigos_pais');
+    const codigos = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: { codigos_pais: codigos }, count: codigos.length, message: 'Codigos de pais obtenidos exitosamente' });
+  } catch (error) {
+    console.error('Error obteniendo codigos de pais:', error);
+    res.status(500).json({ success: false, message: 'Error al obtener codigos de pais', error: error.message });
+  }
+};
+
+exports.getIdiomas = async (req, res) => {
+  try {
+    const data = await getRedisData('idiomas');
+    const idiomas = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: { idiomas }, count: idiomas.length, message: 'Idiomas obtenidos exitosamente' });
+  } catch (error) {
+    console.error('Error obteniendo idiomas:', error);
+    res.status(500).json({ success: false, message: 'Error al obtener idiomas', error: error.message });
+  }
+};
+
+exports.getDesarrolloMotor = async (req, res) => {
+  try {
+    const data = await getRedisData('opcionesDesarrolloMotor');
+    const opciones = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: { opcionesDesarrolloMotor: opciones }, count: opciones.length, message: 'Opciones de desarrollo motor obtenidas exitosamente' });
+  } catch (error) {
+    console.error('Error obteniendo opciones desarrollo motor:', error);
+    res.status(500).json({ success: false, message: 'Error al obtener opciones de desarrollo motor', error: error.message });
+  }
+};
+
+exports.getDesarrolloLenguaje = async (req, res) => {
+  try {
+    const data = await getRedisData('opcionesDesarrolloLenguaje');
+    const opciones = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: { opcionesDesarrolloLenguaje: opciones }, count: opciones.length, message: 'Opciones de desarrollo lenguaje obtenidas exitosamente' });
+  } catch (error) {
+    console.error('Error obteniendo opciones desarrollo lenguaje:', error);
+    res.status(500).json({ success: false, message: 'Error al obtener opciones de desarrollo lenguaje', error: error.message });
+  }
+};
+
+exports.getDesarrolloSocial = async (req, res) => {
+  try {
+    const data = await getRedisData('opcionesDesarrolloSocial');
+    const opciones = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: { opcionesDesarrolloSocial: opciones }, count: opciones.length, message: 'Opciones de desarrollo social obtenidas exitosamente' });
+  } catch (error) {
+    console.error('Error obteniendo opciones desarrollo social:', error);
+    res.status(500).json({ success: false, message: 'Error al obtener opciones de desarrollo social', error: error.message });
+  }
+};
+
+exports.getDispositivosApoyo = async (req, res) => {
+  try {
+    const data = await getRedisData('opcionesDispositivosApoyo');
+    const opciones = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: { opcionesDispositivosApoyo: opciones }, count: opciones.length, message: 'Opciones de dispositivos de apoyo obtenidas exitosamente' });
+  } catch (error) {
+    console.error('Error obteniendo opciones dispositivos apoyo:', error);
+    res.status(500).json({ success: false, message: 'Error al obtener opciones de dispositivos de apoyo', error: error.message });
+  }
+};
+
+exports.getNivelAutonomia = async (req, res) => {
+  try {
+    const data = await getRedisData('opcionesNivelAutonomia');
+    const opciones = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: { opcionesNivelAutonomia: opciones }, count: opciones.length, message: 'Opciones de nivel de autonomia obtenidas exitosamente' });
+  } catch (error) {
+    console.error('Error obteniendo opciones nivel autonomia:', error);
+    res.status(500).json({ success: false, message: 'Error al obtener opciones de nivel de autonomia', error: error.message });
+  }
+};
+
+exports.getComportamientosDesafiantes = async (req, res) => {
+  try {
+    const data = await getRedisData('opcionesComportamientosDesafiantes');
+    const opciones = data ? JSON.parse(data) : [];
+    res.json({ success: true, data: { opcionesComportamientosDesafiantes: opciones }, count: opciones.length, message: 'Opciones de comportamientos desafiantes obtenidas exitosamente' });
+  } catch (error) {
+    console.error('Error obteniendo opciones comportamientos desafiantes:', error);
+    res.status(500).json({ success: false, message: 'Error al obtener opciones de comportamientos desafiantes', error: error.message });
+  }
+};
+
+// Helper para Redis (ubicaciones/idiomas/etc)
+async function getRedisData(key) {
+  const { clientredis } = require('../config/redis');
+  if (!clientredis || typeof clientredis.get !== 'function') throw new Error('Cliente Redis no esta disponible');
+  if (!clientredis.isOpen) await clientredis.connect();
+  return await clientredis.get(key);
+}
+
+exports.createQuickProfile = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const {
+      nombre, apellidoPaterno, telefono, parentesco,
+      nombrePaciente, fechaNacimiento, edad, sexo,
+      diagnostico, diagnosticoPrincipal, diagnosticoSecundario,
+      nivelCondicion, nivelCondicionTexto, edadDiagnostico,
+      sesionesPorSemana,
+      avatar_emoji, avatar_name, avatar_category,
+      comunicacion, motor, sensorial, social, objetivos, detalles
+    } = req.body;
+
+    const fullName = `${nombre} ${apellidoPaterno || ''}`.trim();
+
+    // 1. Actualizar usuario padre
+    const userMeta = {
+      registration_completed: true,
+      telefono: telefono || null,
+      parentesco: parentesco || null
+    };
+    await conn.execute(
+      'UPDATE users SET name = ?, metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?',
+      [fullName, JSON.stringify(userMeta), req.user.id]
+    );
+
+    // 2. Crear/actualizar client_profile
+    const [existingClients] = await conn.execute(
+      'SELECT id FROM client_profiles WHERE user_id = ? LIMIT 1',
+      [req.user.id]
+    );
+
+    const codigo = `PAC-${Date.now()}`;
+    const detallesMerged = JSON.stringify({
+      sexo,
+      telefono,
+      parentesco,
+      fecha_nacimiento: fechaNacimiento,
+      edad_diagnostico: edadDiagnostico,
+      sesiones_por_semana: sesionesPorSemana,
+      rutina_actual: detalles?.rutina_actual || null,
+      desafios_actuales: detalles?.desafios_actuales || null
+    });
+
+    let clientId;
+
+    if (existingClients.length > 0) {
+      clientId = existingClients[0].id;
+      await conn.execute(
+        `UPDATE client_profiles 
+         SET nombre_nino = ?, edad_cronologica_meses = ?, fecha_nacimiento = ?,
+             diagnostico_principal = ?, diagnostico_secundario = ?, nivel_desarrollo_id = ?,
+             tutor_nombre = ?, tutor_telefono = ?, tutor_parentesco = ?,
+             avatar_emoji = ?, avatar_name = ?, avatar_category = ?,
+             detalles = ?, comunicacion = ?, motor = ?, sensorial = ?, 
+             social = ?, objetivos = ?, onboarding_completado = 1, progreso_onboarding = 50
+         WHERE id = ?`,
+        [
+          nombrePaciente, edad, fechaNacimiento,
+          diagnosticoPrincipal, diagnosticoSecundario, nivelCondicion,
+          fullName, telefono, parentesco,
+          avatar_emoji || null, avatar_name || null, avatar_category || null,
+          detallesMerged,
+          JSON.stringify(comunicacion || {}),
+          JSON.stringify(motor || {}),
+          JSON.stringify(sensorial || {}),
+          JSON.stringify(social || {}),
+          JSON.stringify(objetivos || {}),
+          clientId
+        ]
+      );
+    } else {
+      const [clientResult] = await conn.execute(
+        `INSERT INTO client_profiles 
+         (user_id, codigo, nombre_nino, edad_cronologica_meses, fecha_nacimiento,
+          diagnostico_principal, diagnostico_secundario, nivel_desarrollo_id,
+          tutor_nombre, tutor_telefono, tutor_parentesco,
+          avatar_emoji, avatar_name, avatar_category,
+          detalles, comunicacion, motor, sensorial, social, objetivos,
+          onboarding_completado, progreso_onboarding)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          req.user.id, codigo, nombrePaciente, edad, fechaNacimiento,
+          diagnosticoPrincipal, diagnosticoSecundario, nivelCondicion,
+          fullName, telefono, parentesco,
+          avatar_emoji || null, avatar_name || null, avatar_category || null,
+          detallesMerged,
+          JSON.stringify(comunicacion || {}),
+          JSON.stringify(motor || {}),
+          JSON.stringify(sensorial || {}),
+          JSON.stringify(social || {}),
+          JSON.stringify(objetivos || {}),
+          1, 50
+        ]
+      );
+      clientId = clientResult.insertId;
+    }
+
+    // 3. Suscripción + terapeuta
+    const now = new Date();
+    const endDate = new Date(now);
+    endDate.setDate(endDate.getDate() + 30);
+
+    // Buscar plan therapist
+    const [planRows] = await conn.execute(
+      'SELECT id FROM subscription_plans WHERE code = ? LIMIT 1',
+      ['therapist']
+    );
+
+    if (planRows.length === 0) {
+      console.warn('⚠️ Plan "therapist" no encontrado en subscription_plans');
+    }
+    const planId = planRows.length > 0 ? planRows[0].id : null;
+
+    // Verificar suscripción existente
+    const [existingSub] = await conn.execute(
+      'SELECT id FROM subscriptions WHERE user_id = ? AND estado IN (?, ?)',
+      [req.user.id, 'trial', 'activa']
+    );
+
+    if (existingSub.length > 0) {
+      // ✅ Solo actualizar si planId no es null
+      if (planId !== null) {
+        await conn.execute(
+          `UPDATE subscriptions 
+   SET plan_id = ?, estado = 'activa', billing_cycle = 'mensual',
+       fecha_inicio = ?, fecha_fin = ?, terms_accepted = ?, cancel_at_period_end = 0
+   WHERE id = ?`,
+          [planId, now, endDate, JSON.stringify({ accepted: true }), existingSub[0].id]
+        );
+      } else {
+        await conn.execute(
+          `UPDATE subscriptions 
+   SET estado = 'activa', fecha_inicio = ?, fecha_fin = ?, terms_accepted = ?
+   WHERE id = ?`,
+          [now, endDate, JSON.stringify({ accepted: true }), existingSub[0].id]
+        );
+      }
+    } else {
+      await conn.execute(
+        `INSERT INTO subscriptions 
+         (user_id, plan_id, estado, billing_cycle, fecha_inicio, fecha_fin, terms_accepted, cancel_at_period_end)
+         VALUES (?, ?, 'activa', 'mensual', ?, ?, ?, 0)`,
+        [req.user.id, planId, now, endDate, JSON.stringify({ accepted: true })]
+      );
+    }
+
+    // 3b. Asignar terapeuta
+    let assignedTherapistId = null;
+    let assignmentDetails = null;
+    const childCondition = diagnosticoPrincipal || null;
+
+    // ✅ CORREGIDO: usar conn.execute, no conn.query
+    const [available] = await conn.execute(
+      `SELECT u.id as therapist_id, u.name, u.metadata,
+        (SELECT COUNT(*) FROM client_profiles cp WHERE cp.assigned_therapist_id = u.id) as active_patients
+       FROM users u
+       WHERE u.user_type = 'therapist' AND u.status = 'active'`
+    );
+
+    const withCapacity = available.filter(t => {
+      try {
+        const meta = typeof t.metadata === 'string' ? JSON.parse(t.metadata) : (t.metadata || {});
+        const maxPatients = meta.max_patients || 20;
+        return (t.active_patients || 0) < maxPatients;
+      } catch {
+        return true;
+      }
+    });
+
+    if (withCapacity.length > 0) {
+      const scored = withCapacity.map(t => {
+        let score = 0;
+        try {
+          const meta = typeof t.metadata === 'string' ? JSON.parse(t.metadata) : (t.metadata || {});
+          const specialtyAreas = Array.isArray(meta.specialty_areas)
+            ? meta.specialty_areas
+            : (typeof meta.specialty_areas === 'string' ? JSON.parse(meta.specialty_areas) : []);
+
+          if (childCondition && specialtyAreas.length > 0) {
+            const condLower = childCondition.toLowerCase();
+            specialtyAreas.forEach(area => {
+              const areaLower = area.toLowerCase();
+              if (condLower.includes(areaLower) || areaLower.includes(condLower)) score += 30;
+            });
+          }
+          if (meta.specialty) score += 10;
+          if (meta.rating) score += Math.min(parseFloat(meta.rating), 5) * 5;
+          const maxPatients = meta.max_patients || 20;
+          const load = (t.active_patients || 0) / maxPatients;
+          score += Math.round((1 - load) * 20);
+        } catch { score = 0; }
+        return { ...t, score };
+      });
+
+      scored.sort((a, b) => b.score - a.score);
+
+      const topN = Math.min(3, scored.length);
+      const selected = scored[Math.floor(Math.random() * topN)];
+
+      let selectedMeta = {};
+      try {
+        selectedMeta = typeof selected.metadata === 'string'
+          ? JSON.parse(selected.metadata)
+          : (selected.metadata || {});
+      } catch { selectedMeta = {}; }
+
+      assignedTherapistId = selected.therapist_id;
+      assignmentDetails = {
+        name: selectedMeta.name || selected.name,
+        specialty: selectedMeta.specialty,
+        bio: selectedMeta.bio,
+        rating: selectedMeta.rating,
+        score: selected.score,
+        matchAreas: (Array.isArray(selectedMeta.specialty_areas)
+          ? selectedMeta.specialty_areas
+          : (typeof selectedMeta.specialty_areas === 'string'
+            ? JSON.parse(selectedMeta.specialty_areas)
+            : []))
+          .filter(area => {
+            if (!childCondition) return false;
+            return childCondition.toLowerCase().includes(area.toLowerCase()) ||
+              area.toLowerCase().includes(childCondition.toLowerCase());
+          }),
+        childCondition: childCondition || 'Sin condición registrada'
+      };
+
+      // ✅ Solo si la columna existe
+      try {
+        await conn.execute(
+          'UPDATE client_profiles SET assigned_therapist_id = ? WHERE id = ?',
+          [assignedTherapistId, clientId]
+        );
+      } catch (colErr) {
+        console.warn('⚠️ Columna assigned_therapist_id no existe en client_profiles:', colErr.message);
+      }
+
+      const metaUpdate = { assigned_therapist_id: assignedTherapistId };
+      await conn.execute(
+        'UPDATE users SET metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?',
+        [JSON.stringify(metaUpdate), req.user.id]
+      );
+    }
+
+    await conn.commit();
+
+    // 4. Llamar a IA
+    let terapiaData;
+    try {
+      const iaResponse = await axios.post('https://api3ia.autismoamigo.com/api/asignar-terapia-minima', {
+        client_id: clientId,
+        minimal_data: {
+          age: parseInt(edad),
+          nivel: nivelCondicion,
+          nivel_texto: nivelCondicionTexto,
+          condicion_id: parseInt(diagnostico || 1),
+          condicion_nombre: diagnosticoPrincipal,
+          sex: sexo,
+          nombre: nombrePaciente,
+          sesiones_por_semana: sesionesPorSemana,
+          perfil_comunicacion: comunicacion,
+          perfil_sensorial: sensorial,
+          perfil_social: social,
+          perfil_motor: motor,
+          objetivo_principal: objetivos?.main_goal,
+          objetivo_otro: objetivos?.main_goal_otro,
+          desafios_actuales: detalles?.desafios_actuales,
+          rutina_actual: detalles?.rutina_actual
+        }
+      }, { timeout: 8000 });
+      terapiaData = iaResponse.data;
+    } catch (iaError) {
+      console.warn('IA no disponible, usando fallback:', iaError.message);
+      terapiaData = { terapia: { id: 1, nombre: 'Terapia ABA Inicial' }, actividades: [], nivel_personalizacion: 'fallback' };
+    }
+
+    // 5. Token y respuesta
+    const newToken = jwt.sign({
+      id: req.user.id,
+      name: fullName,
+      email: req.user.email,
+      roles: ['parent'],
+      registration_completed: 1,
+      clientId: clientId,
+      ia_enabled: true,
+      subscription_status: 'active',
+      plan: 'therapist',
+      subscription_start: now.toISOString(),
+      subscription_end: endDate.toISOString(),
+      assigned_therapist_id: assignedTherapistId,
+      therapist_name: assignmentDetails?.name || null,
+      created_at: new Date().toISOString()
+    }, process.env.JWT_SECRET, { expiresIn: '24h' });
+
+    res.json({
+      success: true,
+      message: "¡Perfil creado! Tu terapia IA está lista y tienes 30 días de plan Therapist.",
+      clientId,
+      token: newToken,
+      subscription: {
+        plan: 'therapist',
+        status: 'active',
+        billing_cycle: 'monthly',
+        start_date: now.toISOString(),
+        end_date: endDate.toISOString(),
+        days_remaining: 30
+      },
+      therapist: assignmentDetails || null,
+      terapia: terapiaData.terapia,
+      actividades_hoy: terapiaData.actividades || [],
+      confianza: terapiaData.confianza || 0.75,
+      profile_completion: 50,
+      nivel_personalizacion: terapiaData.nivel_personalizacion || 'base',
+      pending_sections: [
+        { id: 'familia', label: 'Dinámica familiar', time: '3 min', impact: 'medio' },
+        { id: 'areas_trabajo', label: 'Áreas de trabajo detalladas', time: '5 min', impact: 'alto' },
+        { id: 'alertas', label: 'Alertas y señales', time: '2 min', impact: 'alto' }
+      ]
+    });
+
+  } catch (error) {
+    await conn.rollback();
+    console.error('❌ Error quick-profile:', error);
+    res.status(500).json({
+      success: false,
+      message: error.message || 'Error interno del servidor',
+      detail: error.sqlMessage || null  // ✅ Muestra el error SQL real
+    });
+  } finally {
+    conn.release();
+  }
+};
+
+// ============================================================
+// UPDATE PROFILE SECTION (VERSIÓN COMPLETA CON CAMPOS RICOS)
+// ============================================================
+exports.updateProfileSection = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const { section, data, client_id } = req.body;
+
+    // ⭐ NUEVO: Manejo especial para avatar (campos planos, no JSON)
+    if (section === 'avatar') {
+      const { avatar_emoji, avatar_name, avatar_category } = data;
+
+      await conn.execute(
+        'UPDATE client_profiles SET avatar_emoji = ?, avatar_name = ?, avatar_category = ? WHERE id = ?',
+        [avatar_emoji || null, avatar_name || null, avatar_category || null, client_id]
+      );
+
+      return res.json({
+        success: true,
+        section: 'avatar',
+        message: 'Avatar actualizado correctamente.'
+      });
+    }
+
+    // ⭐ MAPA COMPLETO DE SECCIONES CON TODOS LOS CAMPOS
+    const sectionMap = {
+      objetivos: {
+        field: 'objetivos',
+        keys: {
+          meta_principal: 'meta_principal',
+          plazo_deseado: 'plazo_deseado',
+          motivadores: 'motivadores',
+          recompensas: 'recompensas',
+          nivel_apoyo: 'nivel_apoyo',
+          preocupacion_inmediata: 'preocupacion_inmediata',
+          fortalezas_nino: 'fortalezas_nino',
+          areas_dificultad: 'areas_dificultad',
+          que_no_funciona: 'que_no_funciona',
+          generalizacion: 'generalizacion',
+          // Backwards compatibility
+          main_goal: 'meta_principal',
+          priority_achievement: 'logro_prioritario',
+        }
+      },
+      comunicacion: {
+        field: 'comunicacion',
+        keys: {
+          forma_principal: 'forma_principal',
+          comprension_receptiva: 'comprension_receptiva',
+          emision_expresiva: 'emision_expresiva',
+          vocabulario_aprox: 'vocabulario_aprox',
+          ecolalia: 'ecolalia',
+          comunicacion_funcional: 'comunicacion_funcional',
+          no_verbal: 'no_verbal',
+          estrategias_funcionan: 'estrategias_funcionan',
+          // Backwards compatibility
+          forma_comunicacion: 'forma_principal',
+          comprension_verbal: 'comprension_receptiva',
+          emision_verbal: 'emision_expresiva',
+        }
+      },
+      entorno: {
+        field: 'detalles',
+        keys: {
+          asiste_escuela: 'asiste_escuela',
+          terapias_actuales: 'terapias_actuales',
+          idiomas_casa: 'idiomas_casa',
+          rutina_diaria: 'rutina_diaria',
+          apoyo_familiar: 'apoyo_familiar',
+          situacion_actual: 'situacion_actual',
+          // Backwards compatibility
+          attends_school: 'asiste_escuela',
+          cuidadores: 'apoyo_familiar',
+        }
+      },
+      clinico: {
+        field: 'multi',
+        keys: {}
+      }
+    };
+
+    if (!sectionMap[section]) throw new Error('Seccion invalida');
+
+    const [existing] = await conn.execute('SELECT id FROM client_profiles WHERE id = ?', [client_id]);
+    if (existing.length === 0) throw new Error('Perfil de cliente no encontrado');
+
+    const sectionConfig = sectionMap[section];
+
+    if (section === 'clinico') {
+      // Motor grueso → campo motor JSON
+      if (data.desarrollo_motor !== undefined) {
+        const [motorRows] = await conn.execute('SELECT motor FROM client_profiles WHERE id = ?', [client_id]);
+        const motor = parseJSONField(motorRows[0]?.motor) || {};
+        motor.grueso = data.desarrollo_motor;
+        motor.desarrollo = data.desarrollo_motor;
+        await conn.execute('UPDATE client_profiles SET motor = ? WHERE id = ?', [JSON.stringify(motor), client_id]);
+      }
+
+      // Motor fino → campo motor JSON
+      if (data.motor_fino !== undefined) {
+        const [motorRows] = await conn.execute('SELECT motor FROM client_profiles WHERE id = ?', [client_id]);
+        const motor = parseJSONField(motorRows[0]?.motor) || {};
+        motor.fino = data.motor_fino;
+        await conn.execute('UPDATE client_profiles SET motor = ? WHERE id = ?', [JSON.stringify(motor), client_id]);
+      }
+
+      // Desarrollo lenguaje → campo comunicacion JSON
+      if (data.desarrollo_lenguaje !== undefined) {
+        const [commRows] = await conn.execute('SELECT comunicacion FROM client_profiles WHERE id = ?', [client_id]);
+        const comm = parseJSONField(commRows[0]?.comunicacion) || {};
+        comm.desarrollo_lenguaje = data.desarrollo_lenguaje;
+        await conn.execute('UPDATE client_profiles SET comunicacion = ? WHERE id = ?', [JSON.stringify(comm), client_id]);
+      }
+
+      // Desarrollo social → campo social JSON
+      if (data.desarrollo_social !== undefined) {
+        const [socialRows] = await conn.execute('SELECT social FROM client_profiles WHERE id = ?', [client_id]);
+        const soc = parseJSONField(socialRows[0]?.social) || {};
+        soc.nivel = data.desarrollo_social;
+        soc.desarrollo = data.desarrollo_social;
+        await conn.execute('UPDATE client_profiles SET social = ? WHERE id = ?', [JSON.stringify(soc), client_id]);
+      }
+
+      // Comportamientos → campo detalles JSON
+      if (data.comportamientos !== undefined) {
+        const [detRows] = await conn.execute('SELECT detalles FROM client_profiles WHERE id = ?', [client_id]);
+        const det = parseJSONField(detRows[0]?.detalles) || {};
+        det.comportamientos = data.comportamientos;
+        await conn.execute('UPDATE client_profiles SET detalles = ? WHERE id = ?', [JSON.stringify(det), client_id]);
+      }
+
+      // Autonomía → campo detalles JSON
+      if (data.autonomia !== undefined) {
+        const [detRows] = await conn.execute('SELECT detalles FROM client_profiles WHERE id = ?', [client_id]);
+        const det = parseJSONField(detRows[0]?.detalles) || {};
+        det.autonomia = data.autonomia;
+        await conn.execute('UPDATE client_profiles SET detalles = ? WHERE id = ?', [JSON.stringify(det), client_id]);
+      }
+
+      // Alimentación, sueño, eliminación, medicación → campo detalles JSON
+      const detallesClinicos = ['alimentacion', 'sueno', 'eliminacion', 'medicacion'];
+      for (const campo of detallesClinicos) {
+        if (data[campo] !== undefined) {
+          const [detRows] = await conn.execute('SELECT detalles FROM client_profiles WHERE id = ?', [client_id]);
+          const det = parseJSONField(detRows[0]?.detalles) || {};
+          det[campo] = data[campo];
+          await conn.execute('UPDATE client_profiles SET detalles = ? WHERE id = ?', [JSON.stringify(det), client_id]);
+        }
+      }
+
+    } else {
+      // Manejo genérico para objetivos, comunicacion, entorno
+      const [fieldRows] = await conn.execute(
+        `SELECT ${sectionConfig.field} FROM client_profiles WHERE id = ?`,
+        [client_id]
+      );
+      const current = parseJSONField(fieldRows[0]?.[sectionConfig.field]) || {};
+
+      Object.keys(data).forEach(key => {
+        const mappedKey = sectionConfig.keys[key] || key;
+        current[mappedKey] = data[key];
+      });
+
+      await conn.execute(
+        `UPDATE client_profiles SET ${sectionConfig.field} = ? WHERE id = ?`,
+        [JSON.stringify(current), client_id]
+      );
+    }
+
+    console.log('✅ UPDATE resultado para seccion:', section);
+
+    // Recalcular terapia si es sección relevante
+    let recalculo = null;
+    if (['comunicacion', 'objetivos', 'clinico', 'entorno'].includes(section)) {
+      try {
+        const recalcResponse = await axios.post(
+          'https://api3ia.autismoamigo.com/api/recalcular-terapia',
+          { client_id, section_updated: section },
+          { timeout: 10000 }
+        );
+        recalculo = recalcResponse.data;
+      } catch (e) {
+        console.warn('Recalculo IA fallo:', e.message);
+      }
+    }
+
+    const progress = await getProfileProgress(conn, client_id);
+    res.json({
+      success: true,
+      section,
+      profile_completion: progress,
+      recalculo: recalculo ? true : false,
+      message: 'Seccion guardada correctamente.'
+    });
+  } catch (error) {
+    console.error('❌ Error updateProfileSection:', error);
+    res.status(500).json({ success: false, message: error.message });
+  } finally {
+    conn.release();
+  }
+};
+
+async function getProfileProgress(conn, clientId) {
+  const [rows] = await conn.execute(`
+    SELECT 
+      (CASE WHEN comunicacion IS NOT NULL AND comunicacion != '{}' THEN 1 ELSE 0 END + 
+       CASE WHEN objetivos IS NOT NULL AND objetivos != '{}' THEN 1 ELSE 0 END + 
+       CASE WHEN motor IS NOT NULL AND motor != '{}' THEN 1 ELSE 0 END + 
+       CASE WHEN detalles IS NOT NULL AND detalles != '{}' THEN 1 ELSE 0 END) / 4 * 100 as pct 
+    FROM client_profiles WHERE id = ?
+  `, [clientId]);
+  return Math.round(rows[0]?.pct || 15) + 15;
+}
+
+// ============================================================
+// REGISTRO CON VERIFICACION DE EMAIL (usando verification_codes)
+// ============================================================
+// ============================================================
+// REGISTRO CON VERIFICACION DE EMAIL (usando verification_codes)
+// ============================================================
+exports.registerWithVerification = async (req, res) => {
+  let conn = null;
+  try {
+    // Obtener conexión con timeout para evitar bloqueos
+    conn = await pool.getConnection();
+
+    // Verificar si hay transacciones pendientes y limpiar
+    try {
+      await conn.beginTransaction();
+    } catch (txErr) {
+      console.warn('⚠️ No se pudo iniciar transacción, intentando rollback previo:', txErr.message);
+      try { await conn.rollback(); } catch (e) { }
+      await conn.beginTransaction();
+    }
+
+    const { correo, usuario, clave } = req.body;
+
+    // Validaciones
+    if (!correo || !usuario || !clave) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: 'Todos los campos son obligatorios' });
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: 'El formato del correo electronico es invalido' });
+    }
+
+    if (clave.length < 8) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: 'La contrasena debe tener al menos 8 caracteres' });
+    }
+
+    // Verificar usuario existente (solo lectura, no necesita transacción)
+    const [existingUsers] = await conn.execute(
+      'SELECT id, is_verified, metadata FROM users WHERE email = ?',
+      [correo]
+    );
+
+    if (existingUsers.length > 0) {
+      const existing = existingUsers[0];
+
+      // Usuario existe pero no verificado → reenviar código
+      if (!existing.is_verified) {
+        const code = generateOTP();
+        await saveVerificationCode(existing.id, correo, code, 'email_verification', conn);
+        await sendVerificationEmail(correo, code, usuario);
+        await conn.commit();
+        return res.json({
+          success: true,
+          message: 'Codigo de verificacion reenviado. Revisa tu correo.',
+          requiresVerification: true,
+          email: correo
+        });
+      }
+
+      // Usuario existe y verificado → error
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: 'El correo ya esta registrado' });
+    }
+
+    // Crear nuevo usuario
+    const hashedPassword = await bcrypt.hash(clave, 10);
+    const now = new Date();
+    const metadata = JSON.stringify({ auth_provider: 'local', registration_completed: false });
+
+    const [userResult] = await conn.execute(
+      'INSERT INTO users (email, name, password, status, user_type, is_verified, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [correo, usuario || 'Nombre no proporcionado', hashedPassword, 'inactive', 'parent', 0, metadata, now]
+    );
+
+    const userId = userResult.insertId;
+    await conn.execute('INSERT INTO userroles (user_id, role_id) VALUES (?, ?)', [userId, 3]);
+
+    const code = generateOTP();
+    await saveVerificationCode(userId, correo, code, 'email_verification', conn);
+
+    await conn.commit();
+
+    const emailResult = await sendVerificationEmail(correo, code, usuario);
+    if (!emailResult.success) console.error('No se pudo enviar el email, pero el usuario fue creado');
+
+    res.json({
+      success: true,
+      message: 'Registro iniciado. Revisa tu correo para verificar tu cuenta.',
+      requiresVerification: true,
+      email: correo,
+      userId: userId
+    });
+
+  } catch (error) {
+    // Rollback seguro
+    if (conn) {
+      try {
+        await conn.rollback();
+        console.log('✅ Rollback ejecutado correctamente');
+      } catch (rollbackErr) {
+        console.error('❌ Error en rollback:', rollbackErr.message);
+      }
+    }
+
+    console.error('Error en registro:', error);
+
+    // Manejo de errores específicos
+    if (error.code === 'ER_DUP_ENTRY') {
+      return res.status(400).json({ success: false, message: 'El correo o usuario ya esta registrado' });
+    }
+    if (error.code === 'ER_LOCK_WAIT_TIMEOUT') {
+      return res.status(500).json({ success: false, message: 'Error de concurrencia. Por favor intenta de nuevo en unos segundos.' });
+    }
+    if (error.code === 'PROTOCOL_CONNECTION_LOST' || error.code === 'ECONNRESET') {
+      return res.status(500).json({ success: false, message: 'Error de conexion con la base de datos. Intenta de nuevo.' });
+    }
+
+    res.status(500).json({ success: false, message: 'Error al registrar', error: error.message });
+
+  } finally {
+    // Liberar conexión SIEMPRE, incluso si hay error
+    if (conn) {
+      try {
+        conn.release();
+        console.log('✅ Conexion liberada');
+      } catch (releaseErr) {
+        console.error('❌ Error liberando conexion:', releaseErr.message);
+      }
+    }
+  }
+};
+
+// ============================================================
+// VERIFICAR EMAIL CON OTP (usando verification_codes)
+// ============================================================
+exports.verifyEmail = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const { email, code } = req.body;
+    if (!email || !code) return res.status(400).json({ success: false, message: 'Email y codigo son obligatorios' });
+
+    await conn.beginTransaction();
+
+    const verification = await verifyCode(email, code, 'email_verification', conn);
+    if (!verification) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: 'Codigo invalido o expirado. Solicita uno nuevo.' });
+    }
+
+    await conn.execute('UPDATE users SET is_verified = 1, status = ? WHERE id = ?', ['active', verification.user_id]);
+    await conn.execute('UPDATE users SET metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?',
+      [JSON.stringify({ email_verified_at: new Date().toISOString() }), verification.user_id]);
+
+    const meta = await getUserMetadata(verification.user_id, conn);
+    meta.metadata.pending_actions = ['accept_terms'];
+    await updateUserMetadata(verification.user_id, meta.metadata, conn);
+
+    const trialEndDate = await createTrialSubscription(verification.user_id, conn);
+
+    await conn.commit();
+
+    try {
+      await sendWelcomeEmail(email, verification.name || '');
+      console.log('Email de bienvenida enviado a:', email);
+    } catch (emailErr) {
+      console.error('Error enviando bienvenida (no critico):', emailErr.message);
+    }
+
+    const token = jwt.sign({
+      id: verification.user_id,
+      email: email,
+      username: verification.name || '',
+      roles: ['parent'],
+      registration_completed: false,
+      trial_end_date: trialEndDate.toISOString(),
+      subscription_status: 'trial',
+      email_verified: true
+    }, process.env.JWT_SECRET, { expiresIn: '1h' });
+
+    res.json({
+      success: true,
+      message: 'Cuenta verificada exitosamente!',
+      token,
+      requiresProfile: true,
+      pending_actions: ['accept_terms'],
+      trial_end_date: trialEndDate.toISOString(),
+      subscription_status: 'trial'
+    });
+  } catch (error) {
+    await conn.rollback();
+    console.error('Error verificando email:', error);
+    res.status(500).json({ success: false, message: 'Error al verificar el codigo', error: error.message });
+  } finally { if (conn) conn.release(); }
+};
+
+// ============================================================
+// REENVIAR CODIGO DE VERIFICACION (usando verification_codes)
+// ============================================================
+exports.resendVerificationCode = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ success: false, message: 'Email es obligatorio' });
+
+    const [users] = await conn.execute('SELECT id, name, is_verified FROM users WHERE email = ?', [email]);
+    if (users.length === 0) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
+    if (users[0].is_verified) return res.status(400).json({ success: false, message: 'Este correo ya esta verificado' });
+
+    const code = generateOTP();
+    await saveVerificationCode(users[0].id, email, code, 'email_verification', conn);
+
+    await sendVerificationEmail(email, code, users[0].name);
+    res.json({ success: true, message: 'Nuevo codigo enviado. Revisa tu correo.' });
+  } catch (error) {
+    console.error('Error reenviando codigo:', error);
+    res.status(500).json({ success: false, message: 'Error al reenviar el codigo' });
+  } finally { conn.release(); }
+};
+
+// ============================================================
+// SOLICITAR RECUPERACION DE CONTRASENA (OTP con verification_codes)
+// ============================================================
+exports.requestPasswordReset = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ success: false, message: 'Email es obligatorio' });
+
+    const [users] = await conn.execute('SELECT id, name, is_verified FROM users WHERE email = ?', [email]);
+    if (users.length === 0) {
+      conn.release();
+      return res.json({ success: true, message: 'Si el correo existe, recibiras un codigo de recuperacion.' });
+    }
+
+    const user = users[0];
+    if (!user.is_verified) {
+      conn.release();
+      return res.status(400).json({ success: false, message: 'Debes verificar tu correo antes de recuperar la contrasena.' });
+    }
+
+    const code = generateOTP();
+    await saveVerificationCode(user.id, email, code, 'password_reset', conn);
+
+    await sendPasswordResetEmail(email, code, user.name);
+    conn.release();
+    res.json({ success: true, message: 'Si el correo existe, recibiras un codigo de recuperacion.' });
+  } catch (error) {
+    if (conn) conn.release();
+    console.error('Error solicitando recuperacion:', error);
+    res.status(500).json({ success: false, message: 'Error al procesar la solicitud' });
+  }
+};
+
+// ============================================================
+// VERIFICAR OTP Y CAMBIAR CONTRASENA (con verification_codes)
+// ============================================================
+exports.resetPasswordWithOTP = async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const { email, code, newPassword } = req.body;
+    if (!email || !code || !newPassword) return res.status(400).json({ success: false, message: 'Email, codigo y nueva contrasena son obligatorios' });
+    if (newPassword.length < 8) return res.status(400).json({ success: false, message: 'La contrasena debe tener al menos 8 caracteres' });
+
+    await conn.beginTransaction();
+
+    const verification = await verifyCode(email, code, 'password_reset', conn);
+    if (!verification) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: 'Codigo invalido o expirado. Solicita uno nuevo.' });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await conn.execute('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, verification.user_id]);
+    await conn.commit();
+
+    res.json({ success: true, message: 'Contrasena actualizada exitosamente. Inicia sesion con tu nueva contrasena.' });
+  } catch (error) {
+    await conn.rollback();
+    console.error('Error cambiando contrasena:', error);
+    res.status(500).json({ success: false, message: 'Error al cambiar la contrasena' });
+  } finally { if (conn) conn.release(); }
+};
+
+// ============================================================
+// ENVIAR EMAIL DE UPGRADE
+// ============================================================
+exports.sendUpgradeReminder = async (req, res) => {
+  try {
+    const { email, name, daysLeft } = req.body;
+    if (!email || !daysLeft) {
+      return res.status(400).json({ success: false, message: 'Email y daysLeft son requeridos' });
+    }
+    const result = await sendUpgradeEmail(email, name || '', daysLeft);
+    if (result.success) {
+      res.json({ success: true, message: `Email de upgrade enviado a ${email}` });
+    } else {
+      res.status(500).json({ success: false, message: 'Error enviando email', error: result.error });
+    }
+  } catch (error) {
+    console.error('Error enviando upgrade reminder:', error);
+    res.status(500).json({ success: false, message: 'Error del servidor' });
   }
 };

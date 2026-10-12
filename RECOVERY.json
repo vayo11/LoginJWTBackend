@@ -1,0 +1,30 @@
+{
+  "app": "LoginJWTBackend",
+  "recovered_on_utc": "2026-10-12",
+  "source": "Azure App Service AutismoAmigoProd; lectura de archivos desplegados",
+  "classification": "snapshot de fuente desplegada recuperada, sin historial Git",
+  "changes": [
+    {
+      "path": "config/redis.js",
+      "action": "La URL Redis con credenciales incrustadas se reemplazó por process.env.REDIS_URL."
+    },
+    {
+      "path": "docs/legacy/Jenkinsfile.reference",
+      "action": "Jenkinsfile histórico de AWS movido como referencia inactiva, para evitar usarlo automáticamente."
+    },
+    {
+      "path": "docs/legacy/README.original.md",
+      "action": "README original conservado como referencia."
+    }
+  ],
+  "excluded": [
+    "Credenciales y archivos .env reales",
+    "Dependencias y entornos virtuales",
+    "Historial Git, metadatos privados de proveedor y archivos de editor",
+    "Logs, dumps de base de datos, imágenes de pacientes y modelos binarios",
+    "Artefactos compilados y copias antiguas o duplicadas no necesarias"
+  ],
+  "azure_changed": false,
+  "production_connected_during_validation": false,
+  "tests_and_limits": "Ver README.md"
+}
