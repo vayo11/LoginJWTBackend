@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { createLocationRedisProvider } = require('./locationRedis');
 
 const SUPPORTED_COUNTRIES = new Set(['PE', 'CO', 'CL']);
 const CACHE_PREFIX = 'autismoamigo:locations:v1';
@@ -15,6 +16,8 @@ class LocationError extends Error {
   }
 }
 
+// Legacy injectable helper retained for compatibility and isolated tests. The
+// public catalog defaults to createLocationRedisProvider, never this helper.
 // Reuse the existing Redis client without changing its credentials, connection
 // settings, listeners, or lifecycle. This supports the unchanged Azure config
 // and the sanitized repository config, which reads REDIS_URL from its environment.
@@ -65,7 +68,7 @@ async function bounded(promise, timeoutMs = 1500) {
 }
 
 function createLocationCatalogService({
-  catalog, redisProvider = createRedisProvider(), cacheTtl = 86400,
+  catalog, redisProvider = createLocationRedisProvider(), cacheTtl = 86400,
   memoryTtlMs = 30000, cacheRetryAfterMs = 60000, cacheTimeoutMs = 1500, now = Date.now,
 } = {}) {
   const snapshot = catalog || require('../data/location-catalog.json');
@@ -130,8 +133,8 @@ function createLocationCatalogService({
             else await bounded(client.set(`${namespace}:${key}`, encoded, { EX: cacheTtl }));
           }
         } catch {
-          // Limit queued commands during an outage without interrupting the
-          // shared client's existing consumers, listeners or reconnect behavior.
+          // Limit cache operations during an outage. The provider owns connection
+          // recovery; the catalog service never changes client lifecycle itself.
           cacheUnavailableUntil = now() + cacheRetryAfterMs;
         }
       }

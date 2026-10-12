@@ -99,11 +99,14 @@ catalog requests. The map is optional; exact written address remains required.
 
 ## Redis and immutable fallback
 
-The feature reuses the existing exported `config/redis.js` client. It does not
-replace credentials, change connection settings/listeners, close the shared
-connection, flush keys, or alter legacy catalogs. No URL is logged or returned.
-Without a configured URL, the feature uses the packaged catalog instead of
-connecting to node-redis's implicit localhost default.
+The feature uses a dedicated TLS Redis cluster connection configured only by
+`LOCATION_REDIS_HOST`, `LOCATION_REDIS_PASSWORD`, and optional
+`LOCATION_REDIS_PORT` (default 10000). It never imports the legacy
+`config/redis.js` client on this default path, changes its lifecycle, or accesses
+notification/legacy keys. Missing or invalid scoped settings preserve the
+packaged fallback. No credential-bearing URL is needed. See the
+[Azure Redis operating guide](location-redis-azure.md) for the exact setting
+contract, bounded connection lifecycle, secure handoff, and rollback.
 
 Public collections are cached under
 `autismoamigo:locations:v1:<snapshot-sha256-prefix>:<collection>`, with a one-day
@@ -111,9 +114,11 @@ TTL. Entries include the snapshot version and must exactly match the immutable
 packaged collection. Missing or corrupted entries are replaced. A version/hash
 change creates a new namespace and lets old keys expire.
 
-Reads and writes time out after 1.5 seconds. Concurrent requests for a collection
+Catalog operations have an outer 1.5-second timeout; the dedicated provider
+bounds each Redis GET/SET to 1.2 seconds. Concurrent requests for a collection
 share one operation; immutable responses are memoized for 30 seconds. Any cache
-failure opens a 60-second cache cooldown across collections. The original shared
+failure opens a 60-second cache cooldown across collections. The dedicated
+provider separately bounds cluster startup and recovery. The original shared
 Redis connection's own lifecycle is untouched. `source` reports the backing
 source at the most recent refresh (`redis` or `catalog`), including during that
 30-second memoization window. No addresses, pins, emails, identifiers, clinical
@@ -134,14 +139,19 @@ smoke test without separate authorization and a privacy-safe test-account plan.
 
 The sanitized GitHub recovery has an intentional Redis configuration difference:
 it expects `REDIS_URL`. The current Azure deployment uses its existing configured
-client. Until secure environment provisioning is separately authorized, deploy
-only these runtime feature files with a verified non-cleaning overlay:
+client. Preserve that production configuration. A fresh feature installation needs
+these runtime files with a verified non-cleaning overlay:
 
-1. `services/locationCatalog.js`
+1. `services/locationCatalog.js` and `services/locationRedis.js`
 2. `controllers/location.controller.js`
 3. `data/location-catalog.json` and its data license notice
 4. `controllers/auth.controller.js`
 5. `routes/auth.routes.js`
+
+For an installation already running the R2 location feature, the dedicated Azure
+Redis amendment changes only `services/locationCatalog.js` and adds
+`services/locationRedis.js`. Follow its operating guide rather than redeploying
+unrelated files. The scoped secret setting requires a user-operated secure handoff.
 
 New modules/data must be present before the updated controller/routes activate.
 Preserve production `config/redis.js`, all other config files, `server.js`,

@@ -11,7 +11,7 @@ API de autenticación y usuarios. Snapshot del código desplegado en Azure recup
 
 No se adjunta un esquema completo de la base de datos ni datos de producción. Revisar las variables y valores de fallback antes de iniciar.
 
-`REDIS_URL` es obligatoria para usar Redis: se quitó una credencial incrustada. Rotar la credencial anterior por separado; esta recuperación no cambió credenciales ni configuración de Azure. El Jenkinsfile histórico de AWS se conserva inactivo en `docs/legacy/Jenkinsfile.reference`.
+`REDIS_URL` es obligatoria para los consumidores Redis heredados: se quitó una credencial incrustada. Rotar la credencial anterior por separado; esta recuperación no cambió credenciales ni configuración de Azure. El Jenkinsfile histórico de AWS se conserva inactivo en `docs/legacy/Jenkinsfile.reference`.
 
 ## Verificación realizada
 
@@ -38,3 +38,8 @@ Pruebas aisladas, sin iniciar el servidor ni conectar recursos reales:
 `node --test test/*.test.js`. No confundir su resultado con una prueba de registro
 o persistencia en producción. El despliegue debe preservar la configuración
 Redis actual según las instrucciones del documento de la funcionalidad.
+
+Los nuevos catálogos usan una conexión Azure Managed Redis dedicada mediante
+`LOCATION_REDIS_HOST`, `LOCATION_REDIS_PASSWORD` y puerto opcional 10000, con TLS
+obligatorio. No se cambia la conexión heredada ni las claves de notificaciones.
+Consultar [configuración y puesta en marcha segura](docs/location-redis-azure.md).
