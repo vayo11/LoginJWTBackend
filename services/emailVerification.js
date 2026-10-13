@@ -2,7 +2,7 @@
 const crypto = require('node:crypto');
 const { jwtSecret } = require('../config/jwt');
 const generateOTP = () => crypto.randomInt(100000, 1000000).toString();
-const PURPOSES = new Set(['email_verification']);
+const PURPOSES = new Set(['email_verification', 'pending_password_reset']);
 const TTL = 15 * 60 * 1000;
 function metadata(user) {
   if (!user.metadata) return {};
@@ -58,6 +58,14 @@ async function consume(conn, user, purpose, code, now = Date.now(), binding = ''
   await persist(conn, user, purpose, challenge);
   return valid;
 }
+function credentialBinding(user) {
+  if (!jwtSecret || typeof user.password !== 'string') throw new Error('AUTH_CONFIGURATION_REQUIRED');
+  return crypto.createHmac('sha256', jwtSecret).update(JSON.stringify(['pending-reset-credential-v1', String(user.id), user.password])).digest('hex');
+}
+async function invalidate(conn, user, purpose) {
+  const challenge = metadata(user).auth_challenges?.[purpose];
+  if (challenge && !challenge.used) await persist(conn, user, purpose, { ...challenge, used: true });
+}
 function validPassword(password) { return typeof password === 'string' && password.length >= 8 && Buffer.byteLength(password, 'utf8') <= 72 && !password.includes('\0'); }
 function normalizeEmail(value) { return typeof value === 'string' && value.trim().length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) ? value.trim().toLowerCase() : null; }
-module.exports = { issue, consume, metadata, validPassword, normalizeEmail };
+module.exports = { issue, consume, invalidate, credentialBinding, metadata, validPassword, normalizeEmail };

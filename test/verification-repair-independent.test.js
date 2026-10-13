@@ -79,7 +79,7 @@ const pending=(h,overrides={})=>h.user({status:'inactive',is_verified:0,metadata
 const challenge=u=>u.metadata.auth_challenges.email_verification;
 test('proof atomically replaces attacker-known signup password and preserves token-only legacy JWT contract',async()=>{
  const h=fixture();await h.invoke('registerWithVerification',reg);await h.invoke('registerWithVerification',{...reg,clave:'different-attacker-password'});
- assert.equal(h.state.users.length,1);assert.equal(h.state.tokens.size,0);assert.equal((await h.invoke('login',{email:reg.correo,password:reg.clave})).statusCode,401);
+ assert.equal(h.state.users.length,1);assert.equal(h.state.tokens.size,0);assert.equal((await h.invoke('login',{email:reg.correo,password:reg.clave})).statusCode,403);
  const body=proof(h);assert.equal((await h.invoke('verifyEmail',{email:body.email,code:body.code})).statusCode,400);assert.equal(h.state.tokens.size,0);
  const res=await h.invoke('verifyEmail',body);assert.equal(res.statusCode,200);assert.equal(res.body.user,undefined);assert.equal(res.body.requiresProfile,true);
  const claims=h.state.tokens.get(res.body.token).claims;assert.equal(claims.sv,undefined);assert.deepEqual([...claims.roles],['parent']);assert.equal(h.state.users[0].metadata.auth_session_version,undefined);

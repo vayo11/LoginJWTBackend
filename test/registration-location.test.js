@@ -157,7 +157,7 @@ test('an unverified retry updates location only with the original password and p
   const res = response();
   await controller.registerWithVerification({ body: { ...credentials, location: validLocation } }, res);
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.requiresVerification, true);
+  assert.equal(res.body.requiresLogin, true);
   assert.equal(calls.passwordChecks, 1);
   assert.equal(account.metadata.location.addressLine, validLocation.addressLine);
   assert.equal(account.metadata.customSetting, 'keep');
@@ -217,7 +217,7 @@ test('a concurrently verified account is protected by the location UPDATE predic
   const res = response();
   await controller.registerWithVerification({ body: { ...credentials, location: validLocation } }, res);
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.requiresVerification, true);
+  assert.equal(res.body.requiresLogin, true);
   const update = calls.execute.find(call => call.sql.includes("'$.location'"));
   assert.match(update.sql, /WHERE id = \? AND is_verified = 0$/);
   assert.deepEqual(account.metadata.location, originalMetadata.location);
@@ -240,15 +240,15 @@ test('a wrong password on an unverified retry cannot overwrite location and rece
   assert.ok(!JSON.stringify(res.body).includes('password'));
 });
 
-test('legacy unverified retries without location do not select or compare a password hash', async () => {
+test('unverified retries without location authenticate before offering login', async () => {
   const { controller, calls, account } = createHarness({ existingUser: {
     id: 42, is_verified: 0, metadata: { custom: 'keep' }, password: 'existing-test-hash',
   } });
   const res = response();
   await controller.registerWithVerification({ body: credentials }, res);
   assert.equal(res.statusCode, 200);
-  assert.equal(calls.passwordChecks, 0);
-  assert.ok(calls.execute.every(call => !call.sql.includes('metadata, password')));
+  assert.equal(calls.passwordChecks, 1);
+  assert.equal(res.body.requiresLogin, true);
   assert.equal(account.metadata.custom, 'keep');
   assert.equal(account.metadata.location, undefined);
 });
