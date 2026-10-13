@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { loadVerificationServices } = require('./verification-test-loader');
 const { createLocationCatalogService, LocationError } = require('../services/locationCatalog');
 const { catalog, validLocation } = require('./location.fixture');
 
@@ -23,25 +24,35 @@ function mergePatch(target, patch) {
 
 function createHarness({ existingUser = null, failOnSql = () => false, locationUpdateAffectedRows = 1 } = {}) {
   const calls = { connections: 0, execute: [], emails: [], releases: 0, commits: 0, errors: [], passwordChecks: 0 };
-  const account = { id: 42, metadata: structuredClone(existingUser?.metadata || {}), settings: {} };
+  const account = { id: 42, email: credentials.correo, name: credentials.usuario, status: 'inactive', is_verified: 0, user_type: 'parent', ...existingUser, metadata: structuredClone(existingUser?.metadata || {}), settings: {} };
+  let inserted = false;
   const connection = {
     beginTransaction: async () => {}, rollback: async () => {},
     commit: async () => { calls.commits++; }, release: () => { calls.releases++; },
     execute: async (sql, params = []) => {
       calls.execute.push({ sql, params });
+      if (sql.startsWith('SELECT GET_LOCK')) return [[{acquired: 1}]];
+      if (sql.startsWith('SELECT RELEASE_LOCK')) return [[{released: 1}]];
       if (failOnSql(sql)) {
         const error = new Error(`SQL failed with private data: ${JSON.stringify(params)}`);
         error.code = 'ER_TEST_FAILURE';
         error.sql = `${sql} ${JSON.stringify(params)}`;
         throw error;
       }
-      if (sql.startsWith('SELECT id, is_verified, metadata')) return [existingUser ? [existingUser] : []];
+      if (sql === 'SELECT id FROM users WHERE LOWER(email) = ?') return [existingUser || inserted ? [{id: account.id}] : []];
+      if (sql.startsWith('SELECT id, email, name, password, status, user_type, is_verified, metadata')) return [existingUser || inserted ? [{...account, metadata: JSON.stringify(account.metadata)}] : []];
       if (sql.startsWith('INSERT INTO users')) {
+        inserted = true;
+        [account.email, account.name, account.password, account.status, account.user_type, account.is_verified] = params;
         account.metadata = JSON.parse(params[6]);
         return [{ insertId: account.id }];
       }
       if (sql.includes('SELECT * FROM verification_codes')) return [[{ id: 7, user_id: account.id, name: 'Cuenta de prueba' }]];
       if (sql.startsWith('SELECT metadata, settings FROM users')) return [[{ metadata: account.metadata, settings: account.settings }]];
+      if (sql.startsWith('UPDATE users SET password')) { account.password = params[0]; if (sql.includes('is_verified = 1')) { account.is_verified = 1; account.status = 'active'; } }
+      if (sql.startsWith('SELECT s.*')) return [[]];
+      if (sql.includes("'$.auth_challenges', COALESCE")) { account.metadata.auth_challenges ||= {}; return [{ affectedRows: 1 }]; }
+      if (sql.includes("?, JSON_EXTRACT(?, '$')")) { const purpose = params[0].split('.').at(-1); account.metadata.auth_challenges ||= {}; account.metadata.auth_challenges[purpose] = JSON.parse(params[1]); return [{affectedRows: 1}]; }
       if (sql.includes('UPDATE users SET metadata = JSON_MERGE_PATCH')) {
         account.metadata = mergePatch(account.metadata, JSON.parse(params[0]));
       } else if (sql.startsWith('UPDATE users SET metadata = JSON_SET')) {
@@ -58,6 +69,7 @@ function createHarness({ existingUser = null, failOnSql = () => false, locationU
   };
   const locationService = createLocationCatalogService({ catalog, redisProvider: async () => null });
   const modules = {
+    ...loadVerificationServices(),
     jsonwebtoken: { sign: () => 'test-token' }, bcryptjs: { hash: async () => 'test-hash',
       compare: async (password, hash) => { calls.passwordChecks++; return password === credentials.clave && hash === 'existing-test-hash'; } },
     '../config/db': { getConnection: async () => { calls.connections++; return connection; } },
@@ -74,7 +86,7 @@ function createHarness({ existingUser = null, failOnSql = () => false, locationU
   };
   const module = { exports: {} };
   const context = vm.createContext({ module, exports: module.exports, process: { env: {} },
-    console: { log() {}, warn() {}, error(...args) { calls.errors.push(args); } }, Date, JSON, Object, Array,
+    console: { log() {}, warn() {}, error(...args) { calls.errors.push(args); } }, Date, JSON, Object, Array, Buffer,
     require(name) { if (!(name in modules)) throw new Error(`Unexpected module: ${name}`); return modules[name]; },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../controllers/auth.controller.js'), 'utf8'), context);
@@ -132,7 +144,7 @@ test('repeat registration for an unverified account does not overwrite its store
   await controller.registerWithVerification({ body: { ...credentials, location: validLocation } }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.requiresVerification, true);
-  assert.ok(calls.execute.every(call => !call.sql.startsWith('UPDATE users') && !call.sql.startsWith('INSERT INTO users')));
+  assert.ok(calls.execute.every(call => !call.sql.includes("'$.location'") && !call.sql.startsWith('INSERT INTO users')));
   assert.equal(originalMetadata.location.addressLine, 'Existing private address');
 });
 
@@ -176,7 +188,7 @@ test('retry replaces the complete location subtree, removes obsolete fields and 
   assert.equal(Object.hasOwn(account.metadata.location, 'obsolete'), false);
   assert.deepEqual(account.metadata.custom, originalMetadata.custom);
   assert.equal(account.metadata.registration_completed, false);
-  assert.equal(calls.execute.filter(call => call.sql.startsWith('UPDATE users SET metadata = JSON_SET')).length, 1);
+  assert.equal(calls.execute.filter(call => call.sql.includes("'$.location'")).length, 1);
   // A recursive merge-patch would fail the exact-shape and explicit-null checks.
   const incorrectMerge = mergePatch(originalMetadata, { location: expected });
   assert.equal(Object.hasOwn(incorrectMerge.location, 'coordinates'), false);
@@ -206,9 +218,10 @@ test('a concurrently verified account is protected by the location UPDATE predic
   await controller.registerWithVerification({ body: { ...credentials, location: validLocation } }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.requiresVerification, true);
-  const update = calls.execute.find(call => call.sql.startsWith('UPDATE users SET metadata = JSON_SET'));
+  const update = calls.execute.find(call => call.sql.includes("'$.location'"));
   assert.match(update.sql, /WHERE id = \? AND is_verified = 0$/);
-  assert.deepEqual(account.metadata, originalMetadata);
+  assert.deepEqual(account.metadata.location, originalMetadata.location);
+  for (const [key, value] of Object.entries(originalMetadata)) assert.deepEqual(account.metadata[key], value);
 });
 
 test('a wrong password on an unverified retry cannot overwrite location and receives the same generic response', async () => {
@@ -221,8 +234,9 @@ test('a wrong password on an unverified retry cannot overwrite location and rece
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.requiresVerification, true);
   assert.equal(calls.passwordChecks, 1);
-  assert.deepEqual(account.metadata, originalMetadata);
-  assert.ok(calls.execute.every(call => !call.sql.startsWith('UPDATE users')));
+  assert.deepEqual(account.metadata.location, originalMetadata.location);
+  for (const [key, value] of Object.entries(originalMetadata)) assert.deepEqual(account.metadata[key], value);
+  assert.ok(calls.execute.every(call => !call.sql.includes("'$.location'")));
   assert.ok(!JSON.stringify(res.body).includes('password'));
 });
 
@@ -235,15 +249,16 @@ test('legacy unverified retries without location do not select or compare a pass
   assert.equal(res.statusCode, 200);
   assert.equal(calls.passwordChecks, 0);
   assert.ok(calls.execute.every(call => !call.sql.includes('metadata, password')));
-  assert.deepEqual(account.metadata, { custom: 'keep' });
+  assert.equal(account.metadata.custom, 'keep');
+  assert.equal(account.metadata.location, undefined);
 });
 
-test('registered verified accounts still reject duplicate signup without changing location', async () => {
+test('registered verified accounts receive generic duplicate response without changing location', async () => {
   const { controller, calls } = createHarness({ existingUser: { id: 42, is_verified: 1, metadata: {} } });
   const res = response();
   await controller.registerWithVerification({ body: { ...credentials, location: validLocation } }, res);
-  assert.equal(res.statusCode, 400);
-  assert.equal(res.body.message, 'El correo ya esta registrado');
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.requiresVerification, true);
   assert.equal(calls.emails.length, 0);
   assert.equal(calls.passwordChecks, 0);
 });
@@ -253,7 +268,7 @@ test('email verification preserves location metadata and never includes the addr
   await controller.registerWithVerification({ body: { ...credentials, location: validLocation } }, response());
   const before = JSON.stringify(account.metadata.location);
   const res = response();
-  await controller.verifyEmail({ body: { email: credentials.correo, code: '123456' } }, res);
+  await controller.verifyEmail({ body: { email: credentials.correo, code: '123456', newPassword: 'email-proven-final-password' } }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.success, true);
   assert.equal(JSON.stringify(account.metadata.location), before);
@@ -267,7 +282,7 @@ test('registration SQL failures do not expose exact address or coordinates in lo
   const { controller, calls } = createHarness({ failOnSql: sql => sql.startsWith('INSERT INTO users') });
   const res = response();
   await controller.registerWithVerification({ body: { ...credentials, location: validLocation } }, res);
-  assert.equal(res.statusCode, 500);
+  assert.equal(res.statusCode, 503);
   const visible = JSON.stringify({ logs: calls.errors, body: res.body });
   assert.ok(!visible.includes(validLocation.addressLine));
   assert.ok(!visible.includes(String(validLocation.coordinates.latitude)));
@@ -275,11 +290,11 @@ test('registration SQL failures do not expose exact address or coordinates in lo
 });
 
 test('verification metadata-write SQL failures do not expose stored location in logs or HTTP errors', async () => {
-  const { controller, calls } = createHarness({ failOnSql: sql => sql.startsWith('UPDATE users SET metadata = ?') });
+  const { controller, calls } = createHarness({ failOnSql: sql => sql.startsWith('UPDATE users SET metadata = JSON_MERGE_PATCH') });
   await controller.registerWithVerification({ body: { ...credentials, location: validLocation } }, response());
   const res = response();
-  await controller.verifyEmail({ body: { email: credentials.correo, code: '123456' } }, res);
-  assert.equal(res.statusCode, 500);
+  await controller.verifyEmail({ body: { email: credentials.correo, code: '123456', newPassword: 'email-proven-final-password' } }, res);
+  assert.equal(res.statusCode, 503);
   const visible = JSON.stringify({ logs: calls.errors, body: res.body });
   assert.ok(!visible.includes(validLocation.addressLine));
   assert.ok(!visible.includes(String(validLocation.coordinates.latitude)));

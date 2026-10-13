@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { loadVerificationServices } = require('./verification-test-loader');
 
 function load(file, modules, logs) {
   const module = { exports: {} };
@@ -97,6 +98,7 @@ function harness({ owner = 101, childExists = true, ownerAccountExists = true, c
     return claims;
   } };
   const controller = load('controllers/auth.controller.js', {
+    ...loadVerificationServices(),
     jsonwebtoken: jwt, bcryptjs: {}, '../config/jwt': {},
     '../config/db': { async getConnection() {
       calls.connections++; if (failAt === 'connection') throw privateError(); return connection;

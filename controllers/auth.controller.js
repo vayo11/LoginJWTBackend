@@ -1624,252 +1624,158 @@ async function getProfileProgress(conn, clientId) {
 // ============================================================
 // REGISTRO CON VERIFICACION DE EMAIL (usando verification_codes)
 // ============================================================
+const emailVerification = require('../services/emailVerification');
+const { acquireIdentityLocks } = require('../services/identityLock');
+const PUBLIC_REQUEST_MESSAGE = 'Si el correo corresponde a una cuenta elegible, recibirás un código. Revisa tu correo e inténtalo nuevamente si no llega.';
+const PASSWORD_MESSAGE = 'La contraseña debe tener al menos 8 caracteres y no superar 72 bytes.';
+function publicRequest(res, email, registration = false) {
+  return res.json({ success: true, message: PUBLIC_REQUEST_MESSAGE, ...(registration ? { requiresVerification: true, email } : {}) });
+}
+async function rollbackAuth(conn) {
+  if (!conn) return;
+  try { await conn.rollback(); } catch { conn.destroy(); return false; }
+  return true;
+}
+function authError(res, error) {
+  if (error instanceof LocationError) return res.status(error.status).json({ success: false, message: error.message, code: error.code, field: error.field });
+  if (error.code === 'DELIVERY_UNAVAILABLE') return res.status(503).json({ success: false, code: 'DELIVERY_UNAVAILABLE', message: 'No pudimos enviar el código. Inténtalo nuevamente en unos minutos.' });
+  console.error('AUTH_OPERATION_FAILED');
+  return res.status(503).json({ success: false, code: 'AUTH_TEMPORARILY_UNAVAILABLE', message: 'No pudimos completar la solicitud. Inténtalo nuevamente.' });
+}
+async function accountCandidates(conn, email) {
+  const [rows] = await conn.execute('SELECT id FROM users WHERE LOWER(email) = ?', [email]);
+  if (rows.length > 1) throw new Error('AMBIGUOUS_ACCOUNT');
+  return rows;
+}
+async function lockedUser(conn, email) {
+  // Discovery is deliberately nonlocking: LOWER(email) may not be indexed.
+  const candidates = await accountCandidates(conn, email);
+  if (!candidates.length) return null;
+  const [rows] = await conn.execute('SELECT id, email, name, password, status, user_type, is_verified, metadata FROM users WHERE id = ? FOR UPDATE', [candidates[0].id]);
+  const user = rows[0];
+  if (!user || emailVerification.normalizeEmail(user.email) !== email) throw new Error('ACCOUNT_CHANGED');
+  return user;
+}
+const localAccount = user => !emailVerification.metadata(user).auth_provider || emailVerification.metadata(user).auth_provider === 'local';
+function pendingLocalParent(user) {
+  if (!user || user.user_type !== 'parent' || user.status !== 'inactive' || Number(user.is_verified) !== 0 || !localAccount(user)) return false;
+  const completed = emailVerification.metadata(user).registration_completed;
+  return completed !== true && completed !== 1;
+}
+
 exports.registerWithVerification = async (req, res) => {
-  let conn = null;
+  let conn, reusable = true, identityLocks;
   try {
-    // Older mobile clients may omit location. When supplied, validate it before
-    // opening a database transaction and derive names from the trusted catalog.
     const body = req.body || {};
-    const registrationLocation = Object.prototype.hasOwnProperty.call(body, 'location')
-      ? getLocationCatalog().canonicalizeLocation(body.location)
-      : undefined;
-
-    // Obtener conexión con timeout para evitar bloqueos
+    const location = Object.prototype.hasOwnProperty.call(body, 'location') ? getLocationCatalog().canonicalizeLocation(body.location) : undefined;
+    const email = emailVerification.normalizeEmail(body.correo);
+    if (!email || typeof body.usuario !== 'string' || !body.usuario.trim() || body.usuario.length > 150) return res.status(400).json({ success: false, message: 'Ingresa un correo y nombre válidos.' });
+    if (!emailVerification.validPassword(body.clave)) return res.status(400).json({ success: false, message: PASSWORD_MESSAGE });
     conn = await pool.getConnection();
-
-    // Verificar si hay transacciones pendientes y limpiar
-    try {
+    let created = false;
+    if (!(await accountCandidates(conn, email)).length) {
+      // Only creation requires an identity lock. All cooperating local/social
+      // creators use this normalized email key, never a global lock.
+      identityLocks = await acquireIdentityLocks(conn, [`email:${email}`]);
       await conn.beginTransaction();
-    } catch (txErr) {
-      console.warn('⚠️ No se pudo iniciar transacción, intentando rollback previo:', txErr.message);
-      try { await conn.rollback(); } catch (e) { }
-      await conn.beginTransaction();
-    }
-
-    const { correo, usuario, clave } = req.body;
-
-    // Validaciones
-    if (!correo || !usuario || !clave) {
-      await conn.rollback();
-      return res.status(400).json({ success: false, message: 'Todos los campos son obligatorios' });
-    }
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
-      await conn.rollback();
-      return res.status(400).json({ success: false, message: 'El formato del correo electronico es invalido' });
-    }
-
-    if (clave.length < 8) {
-      await conn.rollback();
-      return res.status(400).json({ success: false, message: 'La contrasena debe tener al menos 8 caracteres' });
-    }
-
-    // Verificar usuario existente (solo lectura, no necesita transacción)
-    const [existingUsers] = await conn.execute(
-      registrationLocation
-        ? 'SELECT id, is_verified, metadata, password FROM users WHERE email = ?'
-        : 'SELECT id, is_verified, metadata FROM users WHERE email = ?',
-      [correo]
-    );
-
-    if (existingUsers.length > 0) {
-      const existing = existingUsers[0];
-
-      // Usuario existe pero no verificado → reenviar código
-      if (!existing.is_verified) {
-        // A retry may correct location only after proving knowledge of the
-        // original password. Otherwise keep the same generic resend behavior.
-        if (registrationLocation && typeof existing.password === 'string' &&
-            await bcrypt.compare(clave, existing.password)) {
-          await conn.execute(
-            `UPDATE users SET metadata = JSON_SET(COALESCE(metadata, '{}'), '$.location', JSON_EXTRACT(?, '$')) WHERE id = ? AND is_verified = 0`,
-            [JSON.stringify(registrationLocation), existing.id]
-          );
-        }
-        const code = generateOTP();
-        await saveVerificationCode(existing.id, correo, code, 'email_verification', conn);
-        await sendVerificationEmail(correo, code, usuario);
-        await conn.commit();
-        return res.json({
-          success: true,
-          message: 'Codigo de verificacion reenviado. Revisa tu correo.',
-          requiresVerification: true,
-          email: correo
-        });
+      const existing = await lockedUser(conn, email);
+      if (!existing) {
+        const password = await bcrypt.hash(body.clave, 10);
+        const metadata = { auth_provider: 'local', registration_completed: false, ...(location ? { location } : {}) };
+        const [result] = await conn.execute('INSERT INTO users (email, name, password, status, user_type, is_verified, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [email, body.usuario.trim(), password, 'inactive', 'parent', 0, JSON.stringify(metadata), new Date()]);
+        await conn.execute('INSERT INTO userroles (user_id, role_id) VALUES (?, ?)', [result.insertId, 3]);
+        created = true;
       }
-
-      // Usuario existe y verificado → error
-      await conn.rollback();
-      return res.status(400).json({ success: false, message: 'El correo ya esta registrado' });
+      // Make only the inactive account durable; release identity locks before
+      // mail transport. Failed delivery leaves a safely recoverable pending row.
+      await conn.commit();
+      if (!await identityLocks.release()) {
+        conn = null; identityLocks = null;
+        throw new Error('IDENTITY_LOCK_RELEASE_FAILED');
+      }
+      identityLocks = null;
     }
-
-    // Crear nuevo usuario
-    const hashedPassword = await bcrypt.hash(clave, 10);
-    const now = new Date();
-    const metadata = JSON.stringify({
-      auth_provider: 'local',
-      registration_completed: false,
-      ...(registrationLocation ? { location: registrationLocation } : {}),
-    });
-
-    const [userResult] = await conn.execute(
-      'INSERT INTO users (email, name, password, status, user_type, is_verified, metadata, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [correo, usuario || 'Nombre no proporcionado', hashedPassword, 'inactive', 'parent', 0, metadata, now]
-    );
-
-    const userId = userResult.insertId;
-    await conn.execute('INSERT INTO userroles (user_id, role_id) VALUES (?, ?)', [userId, 3]);
-
-    const code = generateOTP();
-    await saveVerificationCode(userId, correo, code, 'email_verification', conn);
-
+    await conn.beginTransaction();
+    const user = await lockedUser(conn, email);
+    if (!pendingLocalParent(user)) {
+      await conn.commit();
+      return publicRequest(res, email, true);
+    }
+    if (!created && location && typeof user.password === 'string' && await bcrypt.compare(body.clave, user.password)) {
+      // A retry cannot replace the initial password or another owner's location.
+      await conn.execute("UPDATE users SET metadata = JSON_SET(COALESCE(metadata, '{}'), '$.location', JSON_EXTRACT(?, '$')) WHERE id = ? AND is_verified = 0", [JSON.stringify(location), user.id]);
+    }
+    await emailVerification.issue(conn, user, 'email_verification', code => sendVerificationEmail(email, code, user.name));
     await conn.commit();
-
-    const emailResult = await sendVerificationEmail(correo, code, usuario);
-    if (!emailResult.success) console.error('No se pudo enviar el email, pero el usuario fue creado');
-
-    res.json({
-      success: true,
-      message: 'Registro iniciado. Revisa tu correo para verificar tu cuenta.',
-      requiresVerification: true,
-      email: correo,
-      userId: userId
-    });
-
+    return publicRequest(res, email, true);
   } catch (error) {
-    if (error instanceof LocationError) {
-      return res.status(error.status).json({ success: false, message: error.message, code: error.code, field: error.field });
-    }
-    // Rollback seguro
-    if (conn) {
-      try {
-        await conn.rollback();
-        console.log('✅ Rollback ejecutado correctamente');
-      } catch (rollbackErr) {
-        console.error('❌ Error en rollback:', rollbackErr.message);
-      }
-    }
-
-    // Database errors can contain SQL parameters, including private addresses.
-    console.error('Error en registro:', error.code || 'REGISTRATION_FAILED');
-
-    // Manejo de errores específicos
-    if (error.code === 'ER_DUP_ENTRY') {
-      return res.status(400).json({ success: false, message: 'El correo o usuario ya esta registrado' });
-    }
-    if (error.code === 'ER_LOCK_WAIT_TIMEOUT') {
-      return res.status(500).json({ success: false, message: 'Error de concurrencia. Por favor intenta de nuevo en unos segundos.' });
-    }
-    if (error.code === 'PROTOCOL_CONNECTION_LOST' || error.code === 'ECONNRESET') {
-      return res.status(500).json({ success: false, message: 'Error de conexion con la base de datos. Intenta de nuevo.' });
-    }
-
-    res.status(500).json({ success: false, message: 'Error al registrar' });
-
+    if (error.connectionDiscarded) conn = null;
+    reusable = await rollbackAuth(conn);
+    if (error.code === 'ER_DUP_ENTRY') return publicRequest(res, emailVerification.normalizeEmail(req.body?.correo), true);
+    return authError(res, error);
   } finally {
-    // Liberar conexión SIEMPRE, incluso si hay error
-    if (conn) {
-      try {
-        conn.release();
-        console.log('✅ Conexion liberada');
-      } catch (releaseErr) {
-        console.error('❌ Error liberando conexion:', releaseErr.message);
-      }
+    if (conn && reusable !== false) {
+      if (identityLocks && !await identityLocks.release()) conn = null;
+      if (conn) conn.release();
     }
   }
 };
 
-// ============================================================
-// VERIFICAR EMAIL CON OTP (usando verification_codes)
-// ============================================================
 exports.verifyEmail = async (req, res) => {
-  const conn = await pool.getConnection();
+  let conn, reusable = true;
   try {
-    const { email, code } = req.body;
-    if (!email || !code) return res.status(400).json({ success: false, message: 'Email y codigo son obligatorios' });
-
+    const { code, newPassword } = req.body || {};
+    const email = emailVerification.normalizeEmail(req.body?.email);
+    if (!email || typeof code !== 'string' || !/^\d{6}$/.test(code)) return res.status(400).json({ success: false, message: 'Ingresa un correo y código válidos.' });
+    if (!emailVerification.validPassword(newPassword)) return res.status(400).json({ success: false, message: PASSWORD_MESSAGE });
+    conn = await pool.getConnection();
     await conn.beginTransaction();
-
-    const verification = await verifyCode(email, code, 'email_verification', conn);
-    if (!verification) {
-      await conn.rollback();
-      return res.status(400).json({ success: false, message: 'Codigo invalido o expirado. Solicita uno nuevo.' });
+    const user = await lockedUser(conn, email);
+    const eligible = pendingLocalParent(user);
+    if (!eligible || !await emailVerification.consume(conn, user, 'email_verification', code)) {
+      // Commit the failed-attempt increment. Rolling it back permits brute force.
+      await conn.commit();
+      return res.status(400).json({ success: false, message: 'Código inválido o expirado. Solicita uno nuevo.' });
     }
-
-    await conn.execute('UPDATE users SET is_verified = 1, status = ? WHERE id = ?', ['active', verification.user_id]);
-    await conn.execute('UPDATE users SET metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?',
-      [JSON.stringify({ email_verified_at: new Date().toISOString() }), verification.user_id]);
-
-    const meta = await getUserMetadata(verification.user_id, conn);
-    meta.metadata.pending_actions = ['accept_terms'];
-    await updateUserMetadata(verification.user_id, meta.metadata, conn);
-
-    const trialEndDate = await createTrialSubscription(verification.user_id, conn);
-
-    await conn.commit();
-
-    try {
-      await sendWelcomeEmail(email, verification.name || '');
-      console.log('Email de bienvenida enviado a:', email);
-    } catch (emailErr) {
-      console.error('Error enviando bienvenida (no critico):', emailErr.message);
-    }
-
+    const password = await bcrypt.hash(newPassword, 10);
+    await conn.execute('UPDATE users SET password = ?, is_verified = 1, status = ? WHERE id = ? AND is_verified = 0', [password, 'active', user.id]);
+    await conn.execute('UPDATE users SET metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?', [JSON.stringify({ email_verified_at: new Date().toISOString(), pending_actions: ['accept_terms'] }), user.id]);
+    user.password = password; user.status = 'active'; user.is_verified = 1;
+    const existingSubscription = await getUserSubscription(user.id, conn);
+    const trialEnd = existingSubscription ? new Date(existingSubscription.fecha_fin) : await createTrialSubscription(user.id, conn);
     const token = jwt.sign({
-      id: verification.user_id,
-      email: email,
-      username: verification.name || '',
+      id: user.id,
+      email: user.email,
+      username: user.name || '',
       roles: ['parent'],
       registration_completed: false,
-      trial_end_date: trialEndDate.toISOString(),
+      trial_end_date: trialEnd.toISOString(),
       subscription_status: 'trial',
       email_verified: true
     }, process.env.JWT_SECRET, { expiresIn: '1h' });
-
-    res.json({
-      success: true,
-      message: 'Cuenta verificada exitosamente!',
-      token,
-      requiresProfile: true,
-      pending_actions: ['accept_terms'],
-      trial_end_date: trialEndDate.toISOString(),
-      subscription_status: 'trial'
-    });
-  } catch (error) {
-    await conn.rollback();
-    // Full metadata now contains location; never return or log SQL/error data.
-    console.error('Error verificando email:', error.code || 'EMAIL_VERIFICATION_FAILED');
-    res.status(500).json({ success: false, message: 'Error al verificar el codigo' });
-  } finally { if (conn) conn.release(); }
+    await conn.commit();
+    // Welcome delivery is noncritical and cannot roll back a verified account.
+    Promise.resolve().then(() => sendWelcomeEmail(email, user.name)).catch(() => {});
+    return res.json({ success: true, message: 'Cuenta verificada exitosamente.', token, requiresProfile: true, pending_actions: ['accept_terms'], trial_end_date: trialEnd.toISOString(), subscription_status: 'trial' });
+  } catch (error) { reusable = await rollbackAuth(conn); return authError(res, error); }
+  finally { if (conn && reusable !== false) conn.release(); }
 };
 
-// ============================================================
-// REENVIAR CODIGO DE VERIFICACION (usando verification_codes)
-// ============================================================
 exports.resendVerificationCode = async (req, res) => {
-  const conn = await pool.getConnection();
+  let conn, reusable = true;
   try {
-    const { email } = req.body;
-    if (!email) return res.status(400).json({ success: false, message: 'Email es obligatorio' });
-
-    const [users] = await conn.execute('SELECT id, name, is_verified FROM users WHERE email = ?', [email]);
-    if (users.length === 0) return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
-    if (users[0].is_verified) return res.status(400).json({ success: false, message: 'Este correo ya esta verificado' });
-
-    const code = generateOTP();
-    await saveVerificationCode(users[0].id, email, code, 'email_verification', conn);
-
-    await sendVerificationEmail(email, code, users[0].name);
-    res.json({ success: true, message: 'Nuevo codigo enviado. Revisa tu correo.' });
-  } catch (error) {
-    console.error('Error reenviando codigo:', error);
-    res.status(500).json({ success: false, message: 'Error al reenviar el codigo' });
-  } finally { conn.release(); }
+    const email = emailVerification.normalizeEmail(req.body?.email);
+    if (!email) return res.status(400).json({ success: false, message: 'Ingresa un correo válido.' });
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const user = await lockedUser(conn, email);
+    if (pendingLocalParent(user)) await emailVerification.issue(conn, user, 'email_verification', code => sendVerificationEmail(email, code, user.name));
+    await conn.commit();
+    return publicRequest(res, email);
+  } catch (error) { reusable = await rollbackAuth(conn); return authError(res, error); }
+  finally { if (conn && reusable !== false) conn.release(); }
 };
 
-// ============================================================
-// SOLICITAR RECUPERACION DE CONTRASENA (OTP con verification_codes)
-// ============================================================
 exports.requestPasswordReset = async (req, res) => {
   const conn = await pool.getConnection();
   try {

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { loadVerificationServices } = require('./verification-test-loader');
 const { createLocationCatalogService, LocationError } = require('../services/locationCatalog');
 const { catalog, validLocation } = require('./location.fixture');
 
@@ -80,6 +81,7 @@ function createHarness({ metadata = {}, parentExists = true, parentType = 'paren
   };
   const locationService = createLocationCatalogService({ catalog, redisProvider: async () => null });
   const modules = {
+    ...loadVerificationServices(),
     jsonwebtoken: { sign: payload => { calls.tokens.push(payload); return 'synthetic-token'; } }, bcryptjs: {},
     '../config/db': { execute, getConnection: async () => { calls.connections++; if (failConnection) throw new Error(validLocation.addressLine); return connection; } },
     '../config/jwt': {},
