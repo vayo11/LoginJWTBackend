@@ -1,31 +1,86 @@
-# Parent registration location
+# Parent onboarding location
 
 ## Scope and compatibility
 
-This feature adds location to the initial email/password parent-account creation
-form only. `/api/auth/register` still creates `user_type = parent` and role 3.
-Therapist registration, social authentication, clinical profiles, subscription
-logic, and existing location endpoints are unchanged.
+Location belongs on page 1 of the existing two-page, authenticated
+`QuickProfile` form at `/quick-profile`, after signup/login. The public
+`Crear cuenta` form no longer collects location. Page 2 and the existing
+child, therapy, subscription, and role behavior are unchanged.
 
-No SQL migration is required. The existing `users.metadata` JSON field stores a
-canonical `location` object. Email verification preserves that object. The
-existing quick-profile `JSON_MERGE_PATCH` updates preserve it as well. This
-conclusion is based on the recovered code and isolated tests, not a production
-schema inspection or a real registration.
+No SQL migration is required. The existing `users.metadata` JSON field stores
+the parent's canonical `location`; it does not belong to `client_profiles`.
+The authenticated user ID is the only owner key. Browser-supplied user or child
+IDs never select the owner. Existing child selection remains scoped by
+`client_profiles.user_id = req.user.id`.
 
-Older app clients may omit `location`; a supplied location must pass all
-validation. The new web form requires it. On unverified-account retries, location is updated only after bcrypt confirms
-the supplied password matches the original account password. Otherwise the
-existing generic resend-only response is retained and location is untouched.
-Other metadata is preserved. Verified accounts are never changed by this route.
-Account-location editing after verification is outside this change.
-The retry uses `JSON_SET` to atomically replace only `$.location`, parsing the
-bound value with `JSON_EXTRACT`. This removes obsolete nested location fields
-and retains an explicitly cleared pin as JSON null. A recursive merge-patch is
-not used for this replacement. Tests model both operations' different semantics;
-they are isolated mocks, not a real MySQL execution.
-The write also requires `is_verified = 0`, protecting an account that becomes
-verified between the original read and the password check.
+The new web page requires a complete location. Older mobile clients may omit
+`location` from `/quick-profile`; omission preserves any existing location.
+A supplied value, including explicit null, must pass complete validation before
+any connection or write. No role claims or authentication format are changed.
+Temporary and full JWTs use the same existing `authenticate` middleware.
+
+### Authenticated save
+
+`POST /api/auth/quick-profile` accepts the existing profile request with an
+optional top-level `location` object. It verifies the owning database row has
+`user_type = 'parent'`, locking that row within the existing transaction before
+writing. The normal parent name/contact metadata update and canonical location
+replacement occur in one statement:
+
+```sql
+UPDATE users
+SET name = ?,
+    metadata = JSON_SET(
+      JSON_MERGE_PATCH(COALESCE(metadata, '{}'), ?),
+      '$.location', JSON_EXTRACT(?, '$')
+    )
+WHERE id = ? AND user_type = 'parent'
+```
+
+Only the location subtree is replaced; unrelated metadata survives. Obsolete
+nested fields are removed, and a cleared optional pin remains JSON null.
+Parent location and the existing child/profile/subscription changes commit or
+roll back together. Invalid location returns the catalog's safe 400 error;
+a missing/non-parent owner returns 403 `PARENT_PROFILE_REQUIRED`. SQL errors
+and rollback failures are sanitized so they cannot expose an address or child
+data in logs or HTTP responses. A failed rollback discards the connection rather
+than returning a potentially open transaction to the shared pool. Location is not
+added to JWTs, therapy-service
+requests, or the final profile-success response.
+
+### Authenticated prefill
+
+`GET /api/auth/profile-location` requires the same bearer token. It selects only
+`JSON_EXTRACT(metadata, '$.location')` for the authenticated database parent and
+returns `{"success":true,"location":null}` when nothing is saved, or that
+canonical location object when present. It never returns full user metadata,
+child data, or another account's location; query/body IDs have no effect.
+`Cache-Control: private, no-store` applies, including error responses.
+
+Saved values are revalidated against the packaged catalog, with names derived
+on the server and unknown fields discarded. A malformed or no-longer-valid
+saved value returns 409 `SAVED_LOCATION_INVALID` and an instruction to select
+location again; it is not erased. Missing/non-parent owners return 403. Bad or
+missing authenticated IDs return 401 before database access.
+
+The frontend can prefill an earlier saved signup/onboarding location. Unsaved
+page-1/page-2 changes remain component state while moving Back/Forward; this API
+does not create a persisted partial draft. Abandoning or refreshing before the
+final successful submit does not save the location. No localStorage health or
+address draft is needed.
+
+### Legacy signup compatibility
+
+`/api/auth/register` still accepts optional location for older callers. Public
+signup no longer sends it. Existing signup validation, `parent`/role-3 account
+creation, verification, and password-proven unverified-account retry protection
+are unchanged. A retry atomically replaces only `$.location` with `JSON_SET`
+and `JSON_EXTRACT`, guarded by `is_verified = 0`; other metadata survives.
+Verified accounts are never changed by that route. Email verification preserves
+location metadata. No general account-location editing endpoint is introduced.
+
+These ownership and SQL conclusions are based on recovered source and isolated
+tests. They are not a production schema inspection or a real profile write.
 
 ## Public geographic API
 
@@ -34,7 +89,7 @@ verified between the original read and the password check.
 Response fields: `success`, `data`, `count`, `version`, `source`.
 Each country has `code`, `name`, `levels` (`key`, `label`, `codeLength`), and
 `source` with publisher, title, URL, attribution, source dates, and license.
-The registration form exposes the selected country's source and license links.
+The onboarding form exposes the selected country's source and license links.
 
 `GET /api/auth/locations/:countryCode/levels/:level?parentCode=...`
 
@@ -62,13 +117,13 @@ behavior and the public cache header apply.
 The legacy `/paises`, `/:paisId/departamentos`, and
 `/:departamentoId/provincias` routes and Redis keys are not changed.
 
-## Registration request
+## Location request shape
+
+Add `location` to the existing authenticated quick-profile body. Other required
+parent and child fields retain their existing contract and are omitted below.
 
 ```json
 {
-  "correo": "parent@example.test",
-  "usuario": "Example parent",
-  "clave": "example-password",
   "location": {
     "countryCode": "PE",
     "levels": [{ "code": "15" }, { "code": "1501" }, { "code": "150101" }],
@@ -90,8 +145,9 @@ Stored metadata includes `schemaVersion`, `catalogVersion`, `countryCode`,
 `countryName`, canonical `levels` (`key`, `code`, `name`), `addressLine`, and
 `coordinates`. Extra caller-supplied names or fields are discarded. Location is
 not placed in JWTs, outgoing verification emails, successful registration
-responses, or public Redis catalogs. Registration and verification error paths
-do not return or log SQL/exception objects containing location parameters.
+responses, or public Redis catalogs. Onboarding, registration, and verification
+error paths do not return or log SQL/exception objects containing location
+parameters.
 
 The UI must clear all child levels and any selected pin when country changes,
 and clear descendant levels when a parent changes. Cancel or ignore stale
@@ -131,6 +187,13 @@ MySQL, email, storage, OAuth, and JWT dependencies. They do not start the app or
 connect to production. The packaged catalog tests cover every leaf's complete
 ancestry and every parent list, as well as the documented entity counts.
 
+The onboarding tests additionally cover all three country hierarchies, absent
+legacy location, subtree replacement/null pins, owner-role enforcement, missing
+and hostile IDs, save/read round trips, existing-location prefill, safe errors,
+rollback after a later child failure, and unchanged therapist metadata merging.
+They model MySQL JSON functions and transaction rollback, rather than executing
+against an actual MySQL server. Frontend two-page interaction tests are separate.
+
 Production persistence, real email delivery, and real Redis behavior are not
 verified by these tests. A real production registration must not be used as a
 smoke test without separate authorization and a privacy-safe test-account plan.
@@ -148,6 +211,13 @@ these runtime files with a verified non-cleaning overlay:
 4. `controllers/auth.controller.js`
 5. `routes/auth.routes.js`
 
+For the onboarding correction on the existing R3 baseline, the only runtime
+changes are `controllers/auth.controller.js` and `routes/auth.routes.js`.
+Deploy the controller before the route if applying files individually; a single
+verified non-cleaning overlay with an approved restart is preferred. All
+location services, data, Redis modules, dependencies, and settings are unchanged.
+Rollback both files to the exact R3 copies; do not clear or rewrite saved JSON.
+
 For an installation already running the R2 location feature, the dedicated Azure
 Redis amendment changes only `services/locationCatalog.js` and adds
 `services/locationRedis.js`. Follow its operating guide rather than redeploying
@@ -162,7 +232,10 @@ mechanism. Capture exact original file hashes and rollback copies first.
 
 Safe checks after an authorized rollout are `/health`, the new public catalog
 routes for all three countries, existing catalog routes, CORS from the parent
-frontend, and the public frontend form. A cache hit may appear only after the
+frontend, the location-free public signup form, and authenticated onboarding.
+An unauthenticated profile-location read must return 401; a valid synthetic
+parent-token read should return only that account's saved location. An end-to-end
+profile write still requires an explicitly authorized privacy-safe account. A cache hit may appear only after the
 30-second memory memo expires. Roll back the prior controller/routes before
 removing newly added files. No database rollback is needed for the additive JSON
 field, and old clients ignore it.

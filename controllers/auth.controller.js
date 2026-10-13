@@ -933,10 +933,71 @@ async function getRedisData(key) {
   return await clientredis.get(key);
 }
 
-exports.createQuickProfile = async (req, res) => {
-  const conn = await pool.getConnection();
+// Read only the authenticated parent's saved location. Never accept a user or
+// client identifier from the browser, expose other metadata, or cache an address.
+function isProfileUserId(value) {
+  return (typeof value === 'number' || (typeof value === 'string' && /^[1-9]\d*$/.test(value))) &&
+    Number.isSafeInteger(Number(value)) && Number(value) > 0;
+}
+
+exports.getProfileLocation = async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  if (!isProfileUserId(req.user?.id)) {
+    return res.status(401).json({ success: false, message: 'Autenticación requerida.' });
+  }
   try {
+    const [parents] = await pool.execute(
+      `SELECT JSON_EXTRACT(metadata, '$.location') AS location FROM users WHERE id = ? AND user_type = 'parent'`,
+      [req.user.id]
+    );
+    if (parents.length === 0) {
+      return res.status(403).json({ success: false, message: 'Esta ubicación pertenece al perfil de un padre o tutor.', code: 'PARENT_PROFILE_REQUIRED' });
+    }
+    const stored = parents[0].location;
+    let location = null;
+    if (stored !== null && stored !== undefined && stored !== 'null') {
+      try {
+        // Parse without parseJSONField: its legacy warning includes raw input.
+        location = getLocationCatalog().canonicalizeLocation(typeof stored === 'string' ? JSON.parse(stored) : stored);
+      } catch {
+        return res.status(409).json({ success: false, message: 'Selecciona nuevamente tu ubicación para actualizarla.', code: 'SAVED_LOCATION_INVALID' });
+      }
+    }
+    return res.json({ success: true, location });
+  } catch {
+    console.error('Error al cargar ubicación del perfil: PROFILE_LOCATION_READ_FAILED');
+    return res.status(500).json({ success: false, message: 'No pudimos cargar tu ubicación. Inténtalo nuevamente.' });
+  }
+};
+
+exports.createQuickProfile = async (req, res) => {
+  let conn;
+  let discardConnection = false;
+  try {
+    if (!isProfileUserId(req.user?.id)) {
+      return res.status(401).json({ success: false, message: 'Autenticación requerida.' });
+    }
+    // Location is required by the new web page, but optional for older clients.
+    // Canonicalize before opening a transaction or touching parent/child data.
+    const body = req.body || {};
+    const profileLocation = Object.prototype.hasOwnProperty.call(body, 'location')
+      ? getLocationCatalog().canonicalizeLocation(body.location)
+      : null;
+
+    conn = await pool.getConnection();
     await conn.beginTransaction();
+
+    if (profileLocation) {
+      // Check the database role, not optional/stale JWT role claims, and hold
+      // the owner row through the existing parent/child profile transaction.
+      const [parents] = await conn.execute(
+        `SELECT id FROM users WHERE id = ? AND user_type = 'parent' FOR UPDATE`,
+        [req.user.id]
+      );
+      if (parents.length === 0) {
+        throw new LocationError('Esta ubicación pertenece al perfil de un padre o tutor.', 'PARENT_PROFILE_REQUIRED', 403);
+      }
+    }
 
     const {
       nombre, apellidoPaterno, telefono, parentesco,
@@ -946,7 +1007,7 @@ exports.createQuickProfile = async (req, res) => {
       sesionesPorSemana,
       avatar_emoji, avatar_name, avatar_category,
       comunicacion, motor, sensorial, social, objetivos, detalles
-    } = req.body;
+    } = body;
 
     const fullName = `${nombre} ${apellidoPaterno || ''}`.trim();
 
@@ -956,10 +1017,19 @@ exports.createQuickProfile = async (req, res) => {
       telefono: telefono || null,
       parentesco: parentesco || null
     };
-    await conn.execute(
-      'UPDATE users SET name = ?, metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?',
-      [fullName, JSON.stringify(userMeta), req.user.id]
-    );
+    if (profileLocation) {
+      // Replace the complete location subtree so a cleared pin remains JSON
+      // null and obsolete nested fields disappear; preserve all other metadata.
+      await conn.execute(
+        `UPDATE users SET name = ?, metadata = JSON_SET(JSON_MERGE_PATCH(COALESCE(metadata, '{}'), ?), '$.location', JSON_EXTRACT(?, '$')) WHERE id = ? AND user_type = 'parent'`,
+        [fullName, JSON.stringify(userMeta), JSON.stringify(profileLocation), req.user.id]
+      );
+    } else {
+      await conn.execute(
+        'UPDATE users SET name = ?, metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?',
+        [fullName, JSON.stringify(userMeta), req.user.id]
+      );
+    }
 
     // 2. Crear/actualizar client_profile
     const [existingClients] = await conn.execute(
@@ -1256,15 +1326,28 @@ exports.createQuickProfile = async (req, res) => {
     });
 
   } catch (error) {
-    await conn.rollback();
-    console.error('❌ Error quick-profile:', error);
-    res.status(500).json({
-      success: false,
-      message: error.message || 'Error interno del servidor',
-      detail: error.sqlMessage || null  // ✅ Muestra el error SQL real
-    });
+    if (conn) {
+      try { await conn.rollback(); }
+      catch {
+        discardConnection = true;
+        console.error('Error quick-profile: PROFILE_ROLLBACK_FAILED');
+      }
+    }
+    if (error instanceof LocationError) {
+      return res.status(error.status).json({ success: false, message: error.message, code: error.code, field: error.field });
+    }
+    // SQL errors can contain bound addresses and child information. Keep both
+    // server logs and HTTP errors free of the request, SQL and exception object.
+    console.error('Error quick-profile: PROFILE_SAVE_FAILED');
+    res.status(500).json({ success: false, message: 'No pudimos guardar tu perfil. Inténtalo nuevamente.' });
   } finally {
-    conn.release();
+    if (conn) {
+      if (discardConnection) {
+        // Never return a possibly open transaction to the shared pool.
+        try { conn.destroy(); }
+        catch { console.error('Error quick-profile: PROFILE_CONNECTION_DISCARD_FAILED'); }
+      } else conn.release();
+    }
   }
 };
 
@@ -1272,9 +1355,47 @@ exports.createQuickProfile = async (req, res) => {
 // UPDATE PROFILE SECTION (VERSIÓN COMPLETA CON CAMPOS RICOS)
 // ============================================================
 exports.updateProfileSection = async (req, res) => {
-  const conn = await pool.getConnection();
+  const validId = value =>
+    (typeof value === 'number' || (typeof value === 'string' && /^[1-9]\d*$/.test(value))) &&
+    Number.isSafeInteger(Number(value)) && Number(value) > 0;
+  const userId = req.user?.id;
+  if (!validId(userId)) {
+    return res.status(401).json({ success: false, message: 'Autenticación requerida.' });
+  }
+
+  const { section, data, client_id: requestedClientId } = req.body || {};
+  if (!validId(requestedClientId) ||
+      !['avatar', 'objetivos', 'comunicacion', 'entorno', 'clinico'].includes(section) ||
+      !data || typeof data !== 'object' || Array.isArray(data)) {
+    return res.status(400).json({ success: false, message: 'Datos de perfil inválidos.' });
+  }
+  const client_id = Number(requestedClientId);
+
+  let conn;
+  let transactionStarted = false;
+  let discardConnection = false;
   try {
-    const { section, data, client_id } = req.body;
+    conn = await pool.getConnection();
+    // Treat a rejected BEGIN as uncertain until rollback confirms cleanup.
+    transactionStarted = true;
+    await conn.beginTransaction();
+
+    // This is the owner's editor, matching /children. Roles or owner IDs in
+    // the body/token cannot bypass the current database relationship. Require
+    // the owner account to still exist and hold the locks through every
+    // read/write so ownership cannot change midway.
+    const [owned] = await conn.execute(
+      `SELECT cp.id FROM client_profiles cp
+       INNER JOIN users u ON u.id = cp.user_id
+       WHERE cp.id = ? AND cp.user_id = ? FOR UPDATE`,
+      [client_id, Number(userId)]
+    );
+    if (owned.length === 0) {
+      await conn.rollback();
+      transactionStarted = false;
+      // Do not reveal whether a different user's child exists.
+      return res.status(404).json({ success: false, message: 'Perfil de cliente no encontrado.' });
+    }
 
     // ⭐ NUEVO: Manejo especial para avatar (campos planos, no JSON)
     if (section === 'avatar') {
@@ -1284,6 +1405,8 @@ exports.updateProfileSection = async (req, res) => {
         'UPDATE client_profiles SET avatar_emoji = ?, avatar_name = ?, avatar_category = ? WHERE id = ?',
         [avatar_emoji || null, avatar_name || null, avatar_category || null, client_id]
       );
+      await conn.commit();
+      transactionStarted = false;
 
       return res.json({
         success: true,
@@ -1350,9 +1473,6 @@ exports.updateProfileSection = async (req, res) => {
     };
 
     if (!sectionMap[section]) throw new Error('Seccion invalida');
-
-    const [existing] = await conn.execute('SELECT id FROM client_profiles WHERE id = ?', [client_id]);
-    if (existing.length === 0) throw new Error('Perfil de cliente no encontrado');
 
     const sectionConfig = sectionMap[section];
 
@@ -1437,9 +1557,14 @@ exports.updateProfileSection = async (req, res) => {
       );
     }
 
+    const progress = await getProfileProgress(conn, client_id);
+    await conn.commit();
+    transactionStarted = false;
+
     console.log('✅ UPDATE resultado para seccion:', section);
 
-    // Recalcular terapia si es sección relevante
+    // Recalculate only after an authorized save commits, without holding a
+    // database row lock across the external service call.
     let recalculo = null;
     if (['comunicacion', 'objetivos', 'clinico', 'entorno'].includes(section)) {
       try {
@@ -1454,7 +1579,6 @@ exports.updateProfileSection = async (req, res) => {
       }
     }
 
-    const progress = await getProfileProgress(conn, client_id);
     res.json({
       success: true,
       section,
@@ -1463,10 +1587,22 @@ exports.updateProfileSection = async (req, res) => {
       message: 'Seccion guardada correctamente.'
     });
   } catch (error) {
-    console.error('❌ Error updateProfileSection:', error);
-    res.status(500).json({ success: false, message: error.message });
+    if (conn && transactionStarted) {
+      try { await conn.rollback(); }
+      catch {
+        discardConnection = true;
+        console.error('Error updateProfileSection: PROFILE_ROLLBACK_FAILED');
+      }
+    }
+    // Database errors can include child data and bound SQL values.
+    console.error('Error updateProfileSection: PROFILE_SAVE_FAILED');
+    res.status(500).json({ success: false, message: 'No pudimos guardar el perfil. Inténtalo nuevamente.' });
   } finally {
-    conn.release();
+    if (conn) {
+      // Never return an uncertain transaction/row lock to the shared pool.
+      if (discardConnection) conn.destroy();
+      else conn.release();
+    }
   }
 };
 

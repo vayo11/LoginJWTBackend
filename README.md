@@ -27,11 +27,15 @@ No se inició el servidor, no se conectó a bases/servicios de producción y no 
 
 Se excluyeron `.env` reales, dependencias, logs, metadatos privados, copias duplicadas y datos personales. Los únicos ajustes funcionales intencionales son los cambios de configuración/privacidad enumerados en `RECOVERY.json`; los demás cambios son documentación y reglas de exclusión. Nunca guardar secretos reales ni datos de pacientes en Git.
 
-## Ubicación en el registro de padres
+## Ubicación en el primer ingreso de padres
 
 La ampliación local incorpora catálogos versionados de Perú, Colombia y Chile,
 validación de la ubicación y almacenamiento aditivo en `users.metadata`, sin
-migraciones SQL. Consultar [contrato y despliegue](docs/parent-registration-location.md)
+migraciones SQL. La ubicación se completa en la primera página del formulario
+autenticado de dos páginas `/quick-profile`, después de crear cuenta o iniciar
+sesión. La página pública de registro no solicita ubicación. El guardado
+transaccional y la lectura privada `/api/auth/profile-location` usan únicamente
+el ID del padre autenticado; los clientes antiguos pueden omitir el campo. Consultar [contrato y despliegue](docs/parent-registration-location.md)
 y [atribución y licencias de los catálogos](data/LOCATION-NOTICE.md).
 
 Pruebas aisladas, sin iniciar el servidor ni conectar recursos reales:

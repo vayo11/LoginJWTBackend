@@ -9,7 +9,7 @@ const upload = multer();
 router.post('/login', authController.login);
 router.post('/register', authController.registerWithVerification); 
 
-// Public, non-personal geographic catalogs for parent account creation.
+// Public, non-personal geographic catalogs for parent onboarding.
 router.get('/locations/countries', locationController.countries);
 router.get('/locations/:countryCode/levels/:level', locationController.level);
 router.get('/locations/:countryCode/catalog', locationController.dataset);
@@ -30,6 +30,7 @@ router.get('/getDispositivosApoyo', authController.getDispositivosApoyo);
 router.get('/getNivelAutonomia', authController.getNivelAutonomia); 
 router.get('/getComportamientosDesafiantes', authController.getComportamientosDesafiantes); 
 router.post('/mark-explanation-seen', authenticate, authController.markExplanationAsSeen);
+router.get('/profile-location', authenticate, authController.getProfileLocation);
 router.post('/quick-profile', authenticate, authController.createQuickProfile);
 router.post('/profile-section', authenticate, authController.updateProfileSection);
 
