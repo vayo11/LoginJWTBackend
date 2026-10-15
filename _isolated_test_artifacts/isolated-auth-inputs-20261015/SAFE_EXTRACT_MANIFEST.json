@@ -1,0 +1,756 @@
+{
+  "format": "manifest-exact-safe-zip-v1",
+  "root": "pending-auth-preservation-inputs-20261015",
+  "files": [
+    {
+      "path": "pending-auth-preservation-inputs-20261015/BASELINES.json",
+      "bytes": 33848,
+      "sha256": "c62e266ed3635764eb146de5c0013a79f7df117b2a90e4b70f9138a73195fec1"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/PRESERVATION_CONTRACT.md",
+      "bytes": 5511,
+      "sha256": "0abff8326333b83c3606890922ef57485f80af25e6271e9fe898c6bb3dfe5ead"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/SECRET_SCAN.json",
+      "bytes": 978,
+      "sha256": "7487444c5c08a6d833da89e3ae062e47942ffd582969a3eef6f6ddd8b1789545"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/app_recovery/clean/autimoamigobackoffice/recovered-source/src/services/therapistsApi.js",
+      "bytes": 9648,
+      "sha256": "3a5f31aa7b91a44a3d8c825c2245e3f2f6ea38d628491bd402646437578039ee"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/backend/controllers/auth.controller.js",
+      "bytes": 84224,
+      "sha256": "25dab79a32535b5275ce8a0328134059452700c90ac9430af112caeaeb7ce24d"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/backend/middlewares/auth.middleware.js",
+      "bytes": 674,
+      "sha256": "616fc22c3a3837f9806ef39c96247e13242cd14f019200159a7c3d082176eebe"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/backend/services/emailVerification.js",
+      "bytes": 4905,
+      "sha256": "24501184371ae2b76397bc0816c53aa1fa83b9aadd1ce46e8ccc4482a025b267"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/package-lock.json",
+      "bytes": 209195,
+      "sha256": "53dd759c462d7dcd80d2fa11553fae189540d2a5ce42b3d24ff65fbe99a10e98"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/package.json",
+      "bytes": 1247,
+      "sha256": "447953d5c4642b81fa455c1faaed383f7f943e86df589678ae8cc940f56a5ec8"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/postcss.config.cjs",
+      "bytes": 82,
+      "sha256": "251ecddd4672c9cf467547e3dc535de00ad2129df26e7e7ae728fa4e5ac45fc5"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/assets/images/Dia-Mundial-de-Concienciacion-sobre-el-Autismo.jpg.webp",
+      "bytes": 33650,
+      "sha256": "2f3717c0e1230ecccc45fcef20bf550eb8b4c4c4900f46dc8b0df9f1dba14975"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/assets/images/logoautismoamigo.png",
+      "bytes": 1515812,
+      "sha256": "624d96de47db9d02e4133826ded084d845df2d322fad89d349399c5242e26f3c"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/components/AuthContext.jsx",
+      "bytes": 11623,
+      "sha256": "af6a36a31b9ce23bdeb01f137bafa00cc158fb469e9966dbd84d18c57b6b3978"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/components/AuthPage.jsx",
+      "bytes": 39289,
+      "sha256": "ed8c95a702599a0bba2fa3944cd99507ff13c84c34c27a5cf57d6486fea8b2c5"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/config/api.js",
+      "bytes": 2187,
+      "sha256": "0f23e1cc462c02bbef874dab5ed01d184e86528292e653259ded32c3203895f3"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/config/firebase.public.json",
+      "bytes": 123,
+      "sha256": "a03aa8b22697680015bf21abbf7120a2679363930d40bd8a457d4a3498cdf79f"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/config/push-app.json",
+      "bytes": 21,
+      "sha256": "ffcc9d6c3533c3da67d34fb8054b4c9a1f6a783ed215b994ea0e67ad1132ae51"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/hooks/useSocket.js",
+      "bytes": 21002,
+      "sha256": "ba0da924570701a0f6c1042ff41781ef6bf4573efe6ecf5ca5fcc99d7c4f321c"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/services/chatApi.js",
+      "bytes": 2142,
+      "sha256": "18c55a46ddcb813d84d48cac99dc88334851defea9dc0df87291f206c34332da"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/services/http.js",
+      "bytes": 1412,
+      "sha256": "6795eb2ad1a37074aa880b9c76d66aa18eff293ce7d811eb069dfc4cac41f691"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/services/nativePush.js",
+      "bytes": 612,
+      "sha256": "2b271d95952aad2c71e69c5b557410e618a4af8e67980195cc8a4032d694e82e"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/services/notifications.js",
+      "bytes": 2468,
+      "sha256": "07809737ff6935163e8f6a508218e24b722f60d5b427a7349b929235be488d16"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/services/pushStore.js",
+      "bytes": 3323,
+      "sha256": "feedf5e18d659ccb5b9e4ed22484b45d36b48c3dcf5f1a42a35855aff8ec4bb0"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/recovered-source/src/services/webPush.js",
+      "bytes": 5133,
+      "sha256": "b1f82b088a3c87e529f56ef7bfc8655f8b1d6faad9911a1b1c393e0a4d6f17e0"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/tailwind.config.cjs",
+      "bytes": 794,
+      "sha256": "a74def463a158a76605dfa2bfc34d9a43a838b57a4816d46c3c81c1c87f7b2a8"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/tests/AuthPage.test.jsx",
+      "bytes": 5671,
+      "sha256": "7822e8b5be9e5a326b00ad4af26b3fd714cb6bb2ee11fc9dd07d917e39363c4a"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/tests/AutomaticVerificationResume.test.jsx",
+      "bytes": 10786,
+      "sha256": "3a46eb49cd48b28b655dccb2435cfacafccd0442cfb80f6a87f51ecc69a705b7"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/tests/VerificationRepair.requests.test.jsx",
+      "bytes": 5731,
+      "sha256": "f9720566f807246fe922fad2cc3550b8a1cc2d088fdba988980770f15a74b2b3"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/tests/VerificationRepair.scope.test.jsx",
+      "bytes": 1071,
+      "sha256": "11e2b82e8c738bca8b5c9ff3b02d8e805163185b089f8b7d0a9cc7d8e38dd9f3"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/tests/fixtures.js",
+      "bytes": 1521,
+      "sha256": "ced2160558f9946af4d1776193a1137516570816f933fe2a25bd78513e1efc29"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/tests/setup.js",
+      "bytes": 258,
+      "sha256": "7f97eea11c3bedf05c3e1a9e34380c4b49cd9e291bc0b9f8d8409ee8b439f5ff"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-automatic-resume/frontend/vite.config.mjs",
+      "bytes": 886,
+      "sha256": "09e691b8cecbedd028d3a654a4c85a9f1b910c23668b7f65a5fea2f8b1922b12"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/base-manifest.json",
+      "bytes": 23117,
+      "sha256": "155066532b98be2ff087f977917f61ed4757660c58e0d5b26be894c2f194dcac"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/candidate-sha256.json",
+      "bytes": 10292,
+      "sha256": "5b0731bad7979f5c9e894a1afe158b05cb63af1c5e8b6353c9d0db38a8afd247"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/changed-files.json",
+      "bytes": 3568,
+      "sha256": "93c01fc2506004cc51cef17f29f6dde4c2c12da268607069d7cd5fd83d78ad37"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/config/database.js",
+      "bytes": 351,
+      "sha256": "a78ffe2a206774034662277ab977f8d6729c2d8d31b2b95792f8d5de250701e5"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/config/jwt.js",
+      "bytes": 138,
+      "sha256": "c5739d9e9acb90e0bd4943a4141bfc11756126c78297a13efea3e801ffbac83e"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/controllers/activityController.js",
+      "bytes": 92096,
+      "sha256": "11ba55552251994e88ffaf3f6a380dab64c5a7fcab4289bcab1f8ce580069edc"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/middleware/auth.middleware.js",
+      "bytes": 861,
+      "sha256": "37c3332c340bd242b53cda22837c0c187aaa40bbf1268815bae5a78f5fa6475c"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/middleware/subscriptionCheck.js",
+      "bytes": 5812,
+      "sha256": "5dfbab1a08bbe59d86a1d1925f6e7ba101ed595d0fe34bb8432016c5cbe80122"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/package-lock.json",
+      "bytes": 66466,
+      "sha256": "424e68852b0885f4c915fa08f338058ed3c05bc8107dd600a805fb9b1a5d0239"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/package.json",
+      "bytes": 741,
+      "sha256": "ccd13e0307d263ce9fe13caca1f21757f0d2497b96ce4c2a23984fca6c4f6fcf"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/routes/activityRoutes.js",
+      "bytes": 4896,
+      "sha256": "04ab24f69c8fa3cb5ca784b144fe6a8221bafb9ccad1310c6973f55f7940b9e2"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/routes/upload_route.js",
+      "bytes": 2461,
+      "sha256": "8d971b03d510a968b086831ad2acedc21eb28a3362e6540bb4b41b8da466f715"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/server.js",
+      "bytes": 4083,
+      "sha256": "8759f70e51ec418684c0629f040e9400a6da5bc1e57424c70c4c5cf9ac2aecbc"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/services/azureStorage.js",
+      "bytes": 2081,
+      "sha256": "02a701785eb91efeea3e7f2b307adb14173fd6cdf0caac68bcc17cd2634e5a2f"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/services/sessionVersion.js",
+      "bytes": 3759,
+      "sha256": "8a2bf3111a31f11f351e726e68c29d8f10278280282b83def8c25ea3ddecce46"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-actividades/utils/cache.js",
+      "bytes": 226,
+      "sha256": "2002b8e3ce333450f51e929932de121d8906d010fe726fff38e03135e7398453"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/lib/auth.js",
+      "bytes": 4281,
+      "sha256": "84a4824d0beaf298acd4593b4361a1ef1327f64dec12258e7ba19d348614cdc6"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/lib/calls.js",
+      "bytes": 2245,
+      "sha256": "c1ba1cb602aeffb4612dc139217e0d069793ac8690d91e6ee231e0ee62d15dc7"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/lib/notificationText.js",
+      "bytes": 799,
+      "sha256": "4f84115dc69433853ae25d637413cd8e6743d9a8bbbe8bcf739132a560272541"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/lib/push.js",
+      "bytes": 5306,
+      "sha256": "b0aba7198c1d49520aa1d6f42fba687ce185421c5630d20e08735a2c68109ec3"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/lib/redis.js",
+      "bytes": 4837,
+      "sha256": "7a42435f854b6c4c4d22359760a6f8a203c50a8c39f0423914942f0c682cd052"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/package-lock.json",
+      "bytes": 113559,
+      "sha256": "6bdd94f109bf5357bf25dd814c003515f67b291b39d20abfabf7bae6cbcbfde4"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/package.json",
+      "bytes": 647,
+      "sha256": "a008ea564bbc9aaf132827ae861257d7c64b9c9810a7af5138f5ed0c52df5d57"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/scripts/check-firebase.js",
+      "bytes": 3509,
+      "sha256": "e9a9aa81c6eb6999189e607293523b776c5514f80021084d2b9a7e0293c38d45"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/scripts/check-redis.js",
+      "bytes": 1625,
+      "sha256": "508b3aa9dab02fb19e664c348d01e54ed8d3ff2f36004e7313b1912b902c6e1d"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/server.js",
+      "bytes": 20377,
+      "sha256": "f66a74073bf54b27e1004f8a09cfb64adbdc2b7cc00e25d4884fd5eb869f140d"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/test/background-delivery.test.js",
+      "bytes": 12967,
+      "sha256": "c3e923fb3e26396a0f383fbaf00af9d454356fb1eba3a005f06ad8127198c016"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/test/calls.test.js",
+      "bytes": 1866,
+      "sha256": "8a704c0ca66a3bbd97b3a78b04ab35dba9dc8d0c2e826afc853501cc56be57e9"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/test/integration.test.js",
+      "bytes": 5256,
+      "sha256": "829217db8134b8f24252c6432c7e299d18d8a51cf898752d50bcd9ed7e5dc6ab"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/test/push.test.js",
+      "bytes": 2542,
+      "sha256": "6a068703c0f2df9da9a1abe1094863c8111a6480889065be913b9e02859b7179"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/autismo-socket/test/redis.test.js",
+      "bytes": 7797,
+      "sha256": "fb459c0740c2a0fa41319c11f29b660c5bb14ee8cd9a6e63f4493312b805b047"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/termsApi/config/db.js",
+      "bytes": 375,
+      "sha256": "05bb0f06e75091f00f3270f5b53b5ceba9dd2d7b0400d8ab94c30ae2eb930901"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/termsApi/config/jwt.js",
+      "bytes": 144,
+      "sha256": "e9afaab54f2f02cdcbcd0b1bdb8edc41176e44c674f1227f503b3d73b352a3ff"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/termsApi/controllers/terms.controller.js",
+      "bytes": 3316,
+      "sha256": "58a5eb1f015118e171813d83d4f0fe0c8784c46a62b8aee2beeae495cb294f34"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/termsApi/middlewares/auth.middleware.js",
+      "bytes": 1697,
+      "sha256": "99348a74e6d68343b931755bb47e92bf3785b41fa32eb1b7e5eff98a79694e33"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/termsApi/package-lock.json",
+      "bytes": 68791,
+      "sha256": "70770c1429fe4436f0f41bde5b13bb8e3370659346d3cb8d45ca7a877d42723f"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/termsApi/package.json",
+      "bytes": 451,
+      "sha256": "f007dea65da17c0f3137dc24c631e6f0b0a337e5861a2bf38e851ac9669a911b"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/termsApi/routes/terms.routes.js",
+      "bytes": 431,
+      "sha256": "50d398127ab535fbea981cd51c95c51085861dcea5e5f4ccd823f8e4b3f89fea"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/termsApi/server.js",
+      "bytes": 782,
+      "sha256": "6451324b5e9ed9e43348d61fc90663b383b0cfbf31435b1cb42f0899fa78538b"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/termsApi/services/sessionVersion.js",
+      "bytes": 3759,
+      "sha256": "8a2bf3111a31f11f351e726e68c29d8f10278280282b83def8c25ea3ddecce46"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/config/culqi.js",
+      "bytes": 1179,
+      "sha256": "28d6feef39ed3d9c2b9886b3dd7424cab52bfe223b7c86f3eb77600eddc45f81"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/config/database.js",
+      "bytes": 366,
+      "sha256": "87e27f2f89c4042edd9f34ead9f717ea81dd935307a62d7d0466f66a6d78977a"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/config/jwt.js",
+      "bytes": 138,
+      "sha256": "c5739d9e9acb90e0bd4943a4141bfc11756126c78297a13efea3e801ffbac83e"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/controllers/admin.controller.js",
+      "bytes": 16344,
+      "sha256": "9402dd3b03747c7b434483f6c6b272b76b986cdcb50c0d4b440d9dd786123f31"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/controllers/auth.controller.js",
+      "bytes": 39736,
+      "sha256": "43a3d00f725cc0b06b2d5b92d3e94ee39cd76ea4a44f086eba2d76efd46a75f3"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/controllers/chatPush.controller.js",
+      "bytes": 3988,
+      "sha256": "4face420238e566f0585ac61bd98bf8765345fb9f8bdf9bf7798553cffe21a04"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/controllers/meeting.controller.js",
+      "bytes": 8281,
+      "sha256": "ff7165ce04b76afc21cebe5aa61172575f6a3be711641872fd83e7f88a0c2d74"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/controllers/notifications.controller.js",
+      "bytes": 971,
+      "sha256": "e4f5a2ad9491a6d70cc1588eb41193db1501d1376c23e929b6883dfb8d62c665"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/controllers/payment.controller.js",
+      "bytes": 28441,
+      "sha256": "eeedc9acb35fde4770c80a2bce5cef39e6480ab78da98c749b9d42111c3a4bcc"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/controllers/reminders.controller.js",
+      "bytes": 2305,
+      "sha256": "b5ea0fd7102bc98c0532347b60bd45af2569ce4f2128f958ff1e419cf0c23f84"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/middleware/auth.middleware.js",
+      "bytes": 1127,
+      "sha256": "d82b1351cc4cefd88dc9e10511385c7c35f7a379cdc9be7dab8b73d1e8c02192"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/middleware/subscriptionCheck.js",
+      "bytes": 4561,
+      "sha256": "f9304b006e180ef265f7a8328c1a33d949d6c63916aaf1cb2f79d6050191f2d8"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/middleware/therapistRegistrationAdmin.js",
+      "bytes": 4522,
+      "sha256": "53a1bd61c5b3dbc39cb3b10d9ac1e89efd982530442671982fa877f0aa291bad"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/migrations/20261008_chat_push.sql",
+      "bytes": 1010,
+      "sha256": "c3a4e66b2031cc0bd6f6b564a1497e1cda19e7d7f93b740d6831004abe8d32fb"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/migrations/20261009_lifecycle_notifications.sql",
+      "bytes": 1708,
+      "sha256": "4d11226b90d02068d770e309a45c0a0dd8a08d4143e63fc5c25286400231fa05"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/migrations/20261009_notification_inbox.sql",
+      "bytes": 1568,
+      "sha256": "11f4b75df03714ca8ba8b6e77ac1e8d3fa3178e0a10175d4e647898969effca0"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/package-lock.json",
+      "bytes": 85476,
+      "sha256": "374ee5c9dc087acce65c58cec9306fac6ccfc4dd624815cd9c25577c830827de"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/package.json",
+      "bytes": 678,
+      "sha256": "7da9d0fd15b8b48922c91a51eb840bd0f881633a62d89c179ecb23ff9d091ca8"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/routes/auth.routes.js",
+      "bytes": 6452,
+      "sha256": "3a61939d202f8f964f501b93f2f34f185f73436ea0b8f2fbb7a2217439f2f49b"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/server.js",
+      "bytes": 3735,
+      "sha256": "4a9347da0a6ec946fb3b834a744e401c1cc6f207d8cda404b7d351cb16174d2f"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/services/activitySchedule.js",
+      "bytes": 1956,
+      "sha256": "af1555f1f363f9ad2fbc43b9fc5c8deb2956e03175e3190ea209747274de2e8f"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/services/chatAccess.js",
+      "bytes": 4048,
+      "sha256": "84a02582f00105d6da679a2b6ac8f5b12f884f50dff94ad4f5b0a803ab3a48cf"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/services/chatOutbox.js",
+      "bytes": 3544,
+      "sha256": "2396e9c362c74117f223a030c844b575e5b9c1c242ed08e1d0d0bf6fa2ee9d2f"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/services/lifecycleNotifications.js",
+      "bytes": 10408,
+      "sha256": "c5834f55096ca7f9b9c1ffaf545bdf917adf1c27f49c27c1593dc04090d24c55"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/services/notificationInbox.js",
+      "bytes": 16155,
+      "sha256": "a6151c9e3136a357cab0c8e7afc49cd8ebd91065fbe1222e321831489c4f94ed"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/services/paymentVerification.js",
+      "bytes": 1293,
+      "sha256": "c0962afbf8518cfab820cd5204e7e26aab407e4e12fb89516e5722f1ccc1fedc"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/services/sessionVersion.js",
+      "bytes": 3759,
+      "sha256": "8a2bf3111a31f11f351e726e68c29d8f10278280282b83def8c25ea3ddecce46"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/test/lifecycle.test.js",
+      "bytes": 6325,
+      "sha256": "d6cefa74f0f564d3619c3833b8fa7779f94026be33f6977dc49ab0461a85e372"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/test/meetings-lifecycle.test.js",
+      "bytes": 2531,
+      "sha256": "7f1902488254e60a7139f99e10306c013b33b616e73a77c2c6a3d77b01b0ebbc"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/test/notificationInbox.mysql.test.js",
+      "bytes": 8852,
+      "sha256": "9f672475b96b2c8ad3453cd02370fc79cbbdcc7b7a5773d3a2d4fb6153c11e5b"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/test/payment-lifecycle.test.js",
+      "bytes": 3530,
+      "sha256": "06ce5020a5ff85d6b098fa96837f203393c85043622d5b277476026a64be75a5"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/test/therapist-registration-admin.test.js",
+      "bytes": 13114,
+      "sha256": "7e2e94c39f11ff6c2cc1486d068ce62c14bcb45b8ea7fe02c161c4bc5fda2f4a"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/services/therapist-cliente-api/utils/azureStorage.js",
+      "bytes": 1397,
+      "sha256": "0420ccb7174e91616ecb32ddfbbe5c8f3af0a8f4f1b44fa2665670e3ea86b034"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/test/cast-compatibility.test.cjs",
+      "bytes": 4283,
+      "sha256": "6f9fe0e2646f3d943a987479e160d7f458266e1840ce02d091ef6e6f79aba81d"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/test/dependent-rest.test.cjs",
+      "bytes": 20350,
+      "sha256": "876cdd8849cc0b79a21e5f94639430a490eb481880391f469a57d703727bb3c4"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-crossservice-compatibility-candidate/test/dependent-socket-version.test.cjs",
+      "bytes": 16621,
+      "sha256": "0d68ac2ed5aa4515b44695f3125e8ddd77c1dd7934c22d038cbf69b340ec139e"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/config/db.js",
+      "bytes": 366,
+      "sha256": "87e27f2f89c4042edd9f34ead9f717ea81dd935307a62d7d0466f66a6d78977a"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/config/jwt.js",
+      "bytes": 144,
+      "sha256": "e9afaab54f2f02cdcbcd0b1bdb8edc41176e44c674f1227f503b3d73b352a3ff"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/config/redis.js",
+      "bytes": 1658,
+      "sha256": "a58f8c53025338cd1ecea30305c22813d46e3cbeed593effd1132299d4c59cfe"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/controllers/auth.controller.js",
+      "bytes": 84097,
+      "sha256": "00e45aa37e07b8f7a316372b638da01a558eaa1ee397ff07c6f77d3e940a6977"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/controllers/location.controller.js",
+      "bytes": 1224,
+      "sha256": "e1a421a6de511ae2c2a4af5a2400a7a4ca425042019e9dca74ca06fb11196900"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/data/LOCATION-NOTICE.md",
+      "bytes": 7427,
+      "sha256": "f5932c70c1eb7e5913a7ea1c274a487df1bd741b6d4d04133a167f27b2d7e6f8"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/data/location-catalog.json",
+      "bytes": 567786,
+      "sha256": "c5c751baf43aad6ee4123cccc51d996f6f24e3ef59e9206d1d28832a2f6998fa"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/middlewares/auth.middleware.js",
+      "bytes": 1257,
+      "sha256": "967bc0186efb711b51952cb5c729df5f5d338f6040de9f273835ab5d4d2cdc05"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/package-lock.json",
+      "bytes": 107671,
+      "sha256": "9f4e5fee2573ef00f3138cc9faf3c848d6be740ab3adae0e69ba3af48c96fc6a"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/package.json",
+      "bytes": 841,
+      "sha256": "7132a4b8d185d6277af01f20858bb16668722e8459fdf514632c44d427e8bf5e"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/routes/auth.routes.js",
+      "bytes": 2444,
+      "sha256": "44f72cc37b337a682d366918304ea380c66ecd43a329981f631be5375f9403aa"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/server.js",
+      "bytes": 2368,
+      "sha256": "01e01ba61a6009867f0e561de3aaf22fb247460fda6c43a1c7352c660d1ec5aa"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/services/emailService.js",
+      "bytes": 27544,
+      "sha256": "bdb80ab399724792e2ef13f1ce0f380ac7e4cec16160142d2968d9706e4bebfd"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/services/emailVerification.js",
+      "bytes": 6370,
+      "sha256": "b927d78f8eefe12a33e8a6c08f05c5eded937c05c0884a2b4d6eeeb602fa9c76"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/services/identityLock.js",
+      "bytes": 1453,
+      "sha256": "691fcad32150fbac485af5ebb2db3d06b3dbcc08873797bf8c8398aa94a058a0"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/services/locationCatalog.js",
+      "bytes": 11439,
+      "sha256": "3eb724467c52eb235a38247815bea725038c3ade7ed2f9887be544313db5389c"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/services/locationRedis.js",
+      "bytes": 8116,
+      "sha256": "cd53cd9299c82ab1f4f3eee36410919e8ec66423c0871c817d35b4f3b4cd67fa"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/services/sessionVersion.js",
+      "bytes": 2361,
+      "sha256": "c0d1d7136c85e85d8efa03fd15768ecb8403add3322de64bb2f69cb8cc71c93d"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/automatic-resume.test.js",
+      "bytes": 15085,
+      "sha256": "bc73cbf3f7883c4a21e2ec65a1857f5ab23dbb33741c3bda458bfcf202c44296"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/integration/auth.test.js",
+      "bytes": 29810,
+      "sha256": "b3dbed4b2c88249dcd6d996d76190be801451314add66b803f5f5557a4cecd0f"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/integration/harness.js",
+      "bytes": 11927,
+      "sha256": "555602ec209a4cfb2238a1f21fc2b26dfcdd0df1da036580bc7168a486ae958b"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/integration/legacy-reset-schema.sql",
+      "bytes": 482,
+      "sha256": "1d43ea8408dffb586a5941a37ae514f251f91c9d954c32fc1cb6fea03ee257e7"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/integration/run.js",
+      "bytes": 4520,
+      "sha256": "290f1e341ce74f45d2d7949ec49067b662964c4257c912b83536303a8d070323"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/integration/schema.sql",
+      "bytes": 1658,
+      "sha256": "e57f53ea285c1a0f363a822436fc708e8e793bb944fde92befb2bcf710d4529e"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/location-catalog.test.js",
+      "bytes": 3373,
+      "sha256": "9f5fb1dde4c1f3f41a05e3eb687698d1ba36fd9e85b3591080cd2786d90c3ab0"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/location-redis.test.js",
+      "bytes": 13476,
+      "sha256": "77c37d55f183cfb7fa18327bc632f48de19addcb706aa496307c2495dbb7b879"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/location.fixture.js",
+      "bytes": 1956,
+      "sha256": "5e355828b6553cbb95f349d6a9dea990d5c0524d82038df2639a0b6919c94749"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/location.test.js",
+      "bytes": 11303,
+      "sha256": "79012d5332b876d011de00858e6fb18ba798b10c26b580918f9ce889ea0bcdc4"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/merged-recovery.test.js",
+      "bytes": 3148,
+      "sha256": "4bc18e9895b3f9c2069d8b26f402d857b8922125b291f201ca053720199d38d6"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/onboarding-location.test.js",
+      "bytes": 19299,
+      "sha256": "d0f59e6ce42838d374bf075b73f72d845d1219308901710efa3784ab19431262"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/profile-section-ownership.test.js",
+      "bytes": 18176,
+      "sha256": "575b6aa7d42a6520d90979a4136e042a3d892bd8cf789ce15f0850f63767bf83"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/recovery.fixture.js",
+      "bytes": 10850,
+      "sha256": "f1bc5f76aea30263ec38be6b7414391b20810287cc3353c91e5620a12a616d7c"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/registration-location.test.js",
+      "bytes": 19587,
+      "sha256": "0b8cadfc2e8daebc58b7718b5c9a291d64523458a524f100e94cfc70f131770a"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/schema-compatibility.test.js",
+      "bytes": 6264,
+      "sha256": "6003086c0bc27e27e18de2308be4d29f444e2fe1a65b6cf1cd9eb89e2b74aeb9"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/session-test-loader.js",
+      "bytes": 1051,
+      "sha256": "6699305b6412cf0c78e5e0cf955749d62fc9eeb5f24c78d9c81287fc5af1f1a5"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/session-version.test.js",
+      "bytes": 2317,
+      "sha256": "dcc83b8a242065eadc98fdd849b249cc0940e8c7f6adcaffd8d552df68ee74c3"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/verification-helper-independent.test.js",
+      "bytes": 6906,
+      "sha256": "89e6a65a2883ca3526bf7e580a45526fe11e1f6254a2092c4f0696eed09097b6"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/verification-repair-independent.test.js",
+      "bytes": 16412,
+      "sha256": "0d395741e99ea739f3c1da9bded3a8707cf262696e70891dc84d15efae1bb467"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/test/verification-test-loader.js",
+      "bytes": 1203,
+      "sha256": "d2908e67585397ba5a4ac2000e0ae3be4e888a91ccdb9b3298b1e64c1a44f7a2"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/backend/utils/codeGenerator.js",
+      "bytes": 338,
+      "sha256": "079a41521010a0e7319b5becce6089dca73444c516e5dba9614fe71ee5ba093f"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-merged-recovery-candidate/manifest.json",
+      "bytes": 9634,
+      "sha256": "ea3c6aeb4c68502d070b06c3066c974ca7a3f010d90c44dbf40e7f0052dc9b57"
+    },
+    {
+      "path": "pending-auth-preservation-inputs-20261015/auth-session-revocation-stage/services/therapist-cliente-api/routes/auth.routes.js",
+      "bytes": 6319,
+      "sha256": "5ea34b51675d34dd316c3036a2beee73ab7a594a89af13f843d06325a5278b68"
+    }
+  ]
+}
