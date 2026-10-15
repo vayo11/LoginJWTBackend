@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const sessionVersion = require('../services/sessionVersion');
 const bcrypt = require('bcryptjs');
 const pool = require('../config/db');
 const { jwtSecret, jwtExpiresIn } = require('../config/jwt');
@@ -147,6 +148,7 @@ async function invalidateUserCodes(userId, type, conn) {
 // LOGIN
 // ============================================================
 exports.login = async (req, res) => {
+  let conn, reusable = true;
   try {
     const { password } = req.body || {};
     const email = emailVerification.normalizeEmail(req.body?.email);
@@ -158,14 +160,25 @@ exports.login = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Credenciales invalidas' });
     }
 
-    const user = users[0];
+    let user = users[0];
     // Authenticate before revealing pending registration or attempting delivery.
     if (typeof user.password !== 'string' || !await bcrypt.compare(password, user.password)) return invalidCredentials(res);
     if (pendingLocalParent(user)) return resumePendingLogin(email, password, res);
     if (user.status !== 'active' || Number(user.is_verified) !== 1) return invalidCredentials(res);
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const [current] = await conn.execute('SELECT * FROM users WHERE id = ? FOR UPDATE', [user.id]);
+    user = current[0];
+    if (!user || emailVerification.normalizeEmail(user.email) !== email ||
+        user.status !== 'active' || Number(user.is_verified) !== 1 ||
+        typeof user.password !== 'string' || !await bcrypt.compare(password, user.password)) {
+      await conn.commit();
+      return invalidCredentials(res);
+    }
+    const sv = await sessionVersion.readLocked(conn, user.id);
     const userMeta = parseJSONField(user.metadata) || {};
 
-    const subscription = await getUserSubscription(user.id, pool);
+    const subscription = await getUserSubscription(user.id, conn);
     const now = new Date();
     let subscriptionStatus = 'none';
     let trialEndDate = null;
@@ -186,14 +199,14 @@ exports.login = async (req, res) => {
     const userRole = user.user_type;
 
     let therapistName = null, therapistSpecialty = null, assignmentId = null, assignedTherapistId = null;
-    const [children] = await pool.query(
+    const [children] = await conn.query(
       'SELECT id, assigned_therapist_id FROM client_profiles WHERE user_id = ? LIMIT 1',
       [user.id]
     );
 
     if (children.length > 0 && children[0].assigned_therapist_id) {
       assignedTherapistId = children[0].assigned_therapist_id;
-      const [therapists] = await pool.query(
+      const [therapists] = await conn.query(
         'SELECT name, metadata FROM users WHERE id = ? AND user_type = ?',
         [assignedTherapistId, 'therapist']
       );
@@ -208,7 +221,7 @@ exports.login = async (req, res) => {
     const registrationCompleted = userMeta.registration_completed === true || userMeta.registration_completed === 1;
 
     const token = jwt.sign({
-      id: user.id, email: user.email, name: user.name, role: userRole, user_type: userRole,
+      sv, id: user.id, email: user.email, name: user.name, role: userRole, user_type: userRole,
       plan: planName, subscription_status: subscriptionStatus,
       subscription_expires_at: subscriptionExpiresAt ? subscriptionExpiresAt.toISOString() : null,
       trial_end_date: trialEndDate ? trialEndDate.toISOString() : null,
@@ -238,11 +251,13 @@ exports.login = async (req, res) => {
       };
     }
 
+    await conn.commit();
     res.json({ success: true, message: 'Login exitoso', token, user: userData });
   } catch (err) {
-    console.error('Error login:', err);
+    reusable = await rollbackAuth(conn);
+    console.error('LOGIN_FAILED');
     res.status(500).json({ success: false, message: 'Error del servidor' });
-  }
+  } finally { if (conn && reusable !== false) conn.release(); }
 };
 
 // ============================================================
@@ -494,8 +509,9 @@ exports.google = async (req, res) => {
       if (requiresProfile) redirectTo = '/quick-profile';
       else if (clients.length > 0) { redirectTo = '/therapy-explanation'; requiresExplanation = true; }
 
+      const sv = await sessionVersion.readLocked(conn, existingUser.id);
       const tokenJwt = jwt.sign({
-        id: existingUser.id,
+        sv, id: existingUser.id,
         email: existingUser.email,
         username,
         roles: ["parent"],
@@ -566,7 +582,7 @@ exports.google = async (req, res) => {
     await conn.commit();
 
     const tokenJwt = jwt.sign({
-      id: userId,
+      sv: 0, id: userId,
       email,
       username,
       roles: ["parent"],
@@ -663,8 +679,9 @@ exports.facebook = async (req, res) => {
       if (requiresProfile) redirectTo = '/quick-profile';
       else if (clients.length > 0) { redirectTo = '/therapy-explanation'; requiresExplanation = true; }
 
+      const sv = await sessionVersion.readLocked(conn, existingUser.id);
       const tokenJwt = jwt.sign({
-        id: existingUser.id,
+        sv, id: existingUser.id,
         email: existingUser.email,
         username,
         roles: ["parent"],
@@ -734,7 +751,7 @@ exports.facebook = async (req, res) => {
     await conn.commit();
 
     const tokenJwt = jwt.sign({
-      id: userId,
+      sv: 0, id: userId,
       email,
       username,
       roles: ["parent"],
@@ -1283,7 +1300,7 @@ exports.createQuickProfile = async (req, res) => {
 
     // 5. Token y respuesta
     const newToken = jwt.sign({
-      id: req.user.id,
+      sv: sessionVersion.fromClaims(req.user), id: req.user.id,
       name: fullName,
       email: req.user.email,
       roles: ['parent'],
@@ -1651,14 +1668,14 @@ async function lockedUser(conn, email) {
   // Discovery is deliberately nonlocking: LOWER(email) may not be indexed.
   const candidates = await accountCandidates(conn, email);
   if (!candidates.length) return null;
-  const [rows] = await conn.execute('SELECT id, email, name, password, status, user_type, is_verified, metadata FROM users WHERE id = ? FOR UPDATE', [candidates[0].id]);
+  const [rows] = await conn.execute('SELECT id, email, name, password, status, user_type, is_verified, CAST(metadata AS CHAR) AS metadata FROM users WHERE id = ? FOR UPDATE', [candidates[0].id]);
   const user = rows[0];
   if (!user || emailVerification.normalizeEmail(user.email) !== email) throw new Error('ACCOUNT_CHANGED');
   return user;
 }
 const localAccount = user => !emailVerification.metadata(user).auth_provider || emailVerification.metadata(user).auth_provider === 'local';
 function pendingLocalParent(user) {
-  if (!user || user.user_type !== 'parent' || user.status !== 'inactive' || Number(user.is_verified) !== 0 || !localAccount(user)) return false;
+  if (!user || user.user_type !== 'parent' || user.status !== 'inactive' || !(user.is_verified === 0 || user.is_verified === '0') || !localAccount(user)) return false;
   const completed = emailVerification.metadata(user).registration_completed;
   return completed !== true && completed !== 1;
 }
@@ -1726,7 +1743,7 @@ exports.registerWithVerification = async (req, res) => {
     const body = req.body || {};
     const location = Object.prototype.hasOwnProperty.call(body, 'location') ? getLocationCatalog().canonicalizeLocation(body.location) : undefined;
     const email = emailVerification.normalizeEmail(body.correo);
-    if (!email || typeof body.usuario !== 'string' || !body.usuario.trim() || body.usuario.length > 150) return res.status(400).json({ success: false, message: 'Ingresa un correo y nombre válidos.' });
+    if (!email || typeof body.usuario !== 'string' || !body.usuario.trim() || [...body.usuario.trim()].length > 100) return res.status(400).json({ success: false, message: 'Ingresa un correo y nombre válidos.' });
     if (!emailVerification.validPassword(body.clave)) return res.status(400).json({ success: false, message: PASSWORD_MESSAGE });
     conn = await pool.getConnection();
     let created = false;
@@ -1792,6 +1809,7 @@ exports.verifyEmail = async (req, res) => {
     await conn.beginTransaction();
     const user = await lockedUser(conn, email);
     const eligible = pendingLocalParent(user);
+    const observedVersion = eligible ? sessionVersion.fromMetadata(user.metadata) : null;
     if (!eligible || !await emailVerification.consume(conn, user, 'email_verification', code)) {
       // Commit the failed-attempt increment. Rolling it back permits brute force.
       await conn.commit();
@@ -1799,13 +1817,15 @@ exports.verifyEmail = async (req, res) => {
     }
     await emailVerification.invalidate(conn, user, 'pending_password_reset');
     const password = await bcrypt.hash(newPassword, 10);
-    await conn.execute('UPDATE users SET password = ?, is_verified = 1, status = ? WHERE id = ? AND is_verified = 0', [password, 'active', user.id]);
+    const [activation] = await conn.execute('UPDATE users SET password = ?, is_verified = 1, status = ? WHERE id = ? AND is_verified = 0', [password, 'active', user.id]);
+    if (activation.affectedRows !== 1) throw new Error('ACCOUNT_ACTIVATION_FAILED');
     await conn.execute('UPDATE users SET metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?', [JSON.stringify({ email_verified_at: new Date().toISOString(), pending_actions: ['accept_terms'] }), user.id]);
+    const sv = await sessionVersion.incrementLocked(conn, user.id, observedVersion);
     user.password = password; user.status = 'active'; user.is_verified = 1;
     const existingSubscription = await getUserSubscription(user.id, conn);
     const trialEnd = existingSubscription ? new Date(existingSubscription.fecha_fin) : await createTrialSubscription(user.id, conn);
     const token = jwt.sign({
-      id: user.id,
+      sv, id: user.id,
       email: user.email,
       username: user.name || '',
       roles: ['parent'],
@@ -1837,90 +1857,66 @@ exports.resendVerificationCode = async (req, res) => {
   finally { if (conn && reusable !== false) conn.release(); }
 };
 
+function resetPurpose(user) {
+  if (pendingLocalParent(user)) return 'pending_password_reset';
+  if (user && user.status === 'active' && Number(user.is_verified) === 1 && typeof user.password === 'string' && (localAccount(user) || /^\$2[aby]\$(?:0[4-9]|[12][0-9]|3[01])\$[./A-Za-z0-9]{53}$/.test(user.password))) return 'password_reset';
+  return null;
+}
 exports.requestPasswordReset = async (req, res) => {
-  const conn = await pool.getConnection();
-  let reusable = true;
+  let conn, reusable = true;
   try {
     const email = emailVerification.normalizeEmail(req.body?.email);
     if (!email) return res.status(400).json({ success: false, message: 'Email es obligatorio' });
-
-    const [users] = await conn.execute('SELECT id, email, name, password, status, user_type, is_verified, metadata FROM users WHERE email = ?', [email]);
-    if (users.length === 0) {
-      return res.json({ success: true, message: 'Si el correo existe, recibiras un codigo de recuperacion.' });
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const user = await lockedUser(conn, email);
+    const purpose = resetPurpose(user);
+    if (purpose) {
+      sessionVersion.fromMetadata(user.metadata);
+      await emailVerification.issue(conn, user, purpose,
+        code => sendPasswordResetEmail(user.email, code, user.name),
+        Date.now(), emailVerification.credentialBinding(user, purpose));
     }
-
-    const user = users[0];
-    if (Number(user.is_verified) !== 1) {
-      // Pending registration has its own proof purpose. It must never issue a
-      // legacy reset code, activate an account, or identify its state publicly.
-      if (users.length === 1 && pendingLocalParent(user)) {
-        await conn.beginTransaction();
-        const current = await lockedUser(conn, emailVerification.normalizeEmail(email));
-        if (pendingLocalParent(current)) {
-          await emailVerification.issue(conn, current, 'pending_password_reset', code => sendPasswordResetEmail(current.email, code, current.name), Date.now(), emailVerification.credentialBinding(current));
-        }
-        await conn.commit();
-      }
-      return res.json({ success: true, message: 'Si el correo existe, recibiras un codigo de recuperacion.' });
-    }
-
-    const code = generateOTP();
-    await saveVerificationCode(user.id, email, code, 'password_reset', conn);
-
-    await sendPasswordResetEmail(email, code, user.name);
-    res.json({ success: true, message: 'Si el correo existe, recibiras un codigo de recuperacion.' });
-  } catch (error) {
+    await conn.commit();
+    return res.json({ success: true, message: 'Si el correo existe, recibiras un codigo de recuperacion.' });
+  } catch {
     reusable = await rollbackAuth(conn);
-    console.error('Error solicitando recuperacion');
-    res.status(500).json({ success: false, message: 'Error al procesar la solicitud' });
-  } finally { if (reusable !== false) conn.release(); }
+    console.error('PASSWORD_RESET_REQUEST_FAILED');
+    return res.status(500).json({ success: false, message: 'Error al procesar la solicitud' });
+  } finally { if (conn && reusable !== false) conn.release(); }
 };
 
-// ============================================================
-// VERIFICAR OTP Y CAMBIAR CONTRASENA (con verification_codes)
-// ============================================================
+// Legacy verification_codes rows are intentionally not accepted. Request a
+// fresh purpose- and credential-bound challenge after this protocol change.
 exports.resetPasswordWithOTP = async (req, res) => {
-  const conn = await pool.getConnection();
-  let reusable = true;
+  let conn, reusable = true;
   try {
-    const { email, code, newPassword } = req.body;
-    if (!email || !code || !newPassword) return res.status(400).json({ success: false, message: 'Email, codigo y nueva contrasena son obligatorios' });
-    if (newPassword.length < 8) return res.status(400).json({ success: false, message: 'La contrasena debe tener al menos 8 caracteres' });
-
-    await conn.beginTransaction();
-    const normalizedEmail = emailVerification.normalizeEmail(email);
-    const current = normalizedEmail ? await lockedUser(conn, normalizedEmail) : null;
-    if (current && Number(current.is_verified) !== 1) {
-      // All unverified accounts are excluded from the legacy reset path. The
-      // pending-local-parent proof only changes the password, never state.
-      if (!pendingLocalParent(current) || !emailVerification.validPassword(newPassword) || typeof code !== 'string' || !/^\d{6}$/.test(code) || !await emailVerification.consume(conn, current, 'pending_password_reset', code, Date.now(), emailVerification.credentialBinding(current))) {
-        await conn.commit();
-        return res.status(400).json({ success: false, message: 'Codigo invalido o expirado. Solicita uno nuevo.' });
-      }
-      const hashedPassword = await bcrypt.hash(newPassword, 10);
-      await conn.execute('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, current.id]);
-      // A stale email-verification code cannot overwrite the newly recovered
-      // password. The next authenticated login prepares a separate fresh proof.
-      await emailVerification.invalidate(conn, current, 'email_verification');
-      await conn.commit();
-      return res.json({ success: true, message: 'Contrasena actualizada exitosamente. Inicia sesion con tu nueva contrasena.' });
+    const { code, newPassword } = req.body || {};
+    const email = emailVerification.normalizeEmail(req.body?.email);
+    if (!email || typeof code !== 'string' || !/^\d{6}$/.test(code) || !emailVerification.validPassword(newPassword)) {
+      return res.status(400).json({ success: false, message: 'Email, codigo o nueva contrasena invalidos' });
     }
-
-    const verification = await verifyCode(email, code, 'password_reset', conn);
-    if (!verification) {
-      await conn.rollback();
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const user = await lockedUser(conn, email);
+    const purpose = resetPurpose(user);
+    const observed = purpose ? sessionVersion.fromMetadata(user.metadata) : null;
+    if (!purpose || !await emailVerification.consume(conn, user, purpose, code, Date.now(), emailVerification.credentialBinding(user, purpose))) {
+      // Persist wrong-attempt counts; no legacy-table fallback.
+      await conn.commit();
       return res.status(400).json({ success: false, message: 'Codigo invalido o expirado. Solicita uno nuevo.' });
     }
-
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-    await conn.execute('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, verification.user_id]);
+    await conn.execute('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, user.id]);
+    await emailVerification.invalidate(conn, user, 'email_verification');
+    await emailVerification.invalidate(conn, user, purpose === 'password_reset' ? 'pending_password_reset' : 'password_reset');
+    await sessionVersion.incrementLocked(conn, user.id, observed);
     await conn.commit();
-
-    res.json({ success: true, message: 'Contrasena actualizada exitosamente. Inicia sesion con tu nueva contrasena.' });
-  } catch (error) {
+    return res.json({ success: true, message: 'Contrasena actualizada exitosamente. Inicia sesion con tu nueva contrasena.' });
+  } catch {
     reusable = await rollbackAuth(conn);
-    console.error('Error cambiando contrasena');
-    res.status(500).json({ success: false, message: 'Error al cambiar la contrasena' });
+    console.error('PASSWORD_RESET_FAILED');
+    return res.status(500).json({ success: false, message: 'Error al cambiar la contrasena' });
   } finally { if (conn && reusable !== false) conn.release(); }
 };
 
