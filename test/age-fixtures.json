@@ -1,0 +1,86 @@
+{
+  "contract": "age-contract-v2",
+  "canonical_unit": "years",
+  "source": "date_of_birth",
+  "calendar": "America/Lima civil date",
+  "bounds": "minimum inclusive; maximum exclusive",
+  "cases": [
+    {
+      "name": "birthday_today",
+      "date_of_birth": "2023-10-17",
+      "as_of": "2026-10-17",
+      "expected_age_years": 3,
+      "eligible_3_to_under_8": true
+    },
+    {
+      "name": "birthday_tomorrow",
+      "date_of_birth": "2023-10-18",
+      "as_of": "2026-10-17",
+      "expected_age_years": 2,
+      "eligible_3_to_under_8": false
+    },
+    {
+      "name": "birthday_yesterday",
+      "date_of_birth": "2023-10-16",
+      "as_of": "2026-10-17",
+      "expected_age_years": 3,
+      "eligible_3_to_under_8": true
+    },
+    {
+      "name": "upper_limit_today",
+      "date_of_birth": "2018-10-17",
+      "as_of": "2026-10-17",
+      "expected_age_years": 8,
+      "eligible_3_to_under_8": false
+    },
+    {
+      "name": "upper_limit_tomorrow",
+      "date_of_birth": "2018-10-18",
+      "as_of": "2026-10-17",
+      "expected_age_years": 7,
+      "eligible_3_to_under_8": true
+    },
+    {
+      "name": "newborn",
+      "date_of_birth": "2026-10-17",
+      "as_of": "2026-10-17",
+      "expected_age_years": 0,
+      "eligible_3_to_under_8": false
+    },
+    {
+      "name": "future",
+      "date_of_birth": "2026-10-18",
+      "as_of": "2026-10-17",
+      "expected_age_years": null,
+      "eligible_3_to_under_8": false
+    },
+    {
+      "name": "missing",
+      "date_of_birth": null,
+      "as_of": "2026-10-17",
+      "expected_age_years": null,
+      "eligible_3_to_under_8": false
+    },
+    {
+      "name": "invalid_date",
+      "date_of_birth": "2023-02-29",
+      "as_of": "2026-10-17",
+      "expected_age_years": null,
+      "eligible_3_to_under_8": false
+    },
+    {
+      "name": "leap_before",
+      "date_of_birth": "2024-02-29",
+      "as_of": "2025-02-28",
+      "expected_age_years": 0,
+      "eligible_3_to_under_8": false
+    },
+    {
+      "name": "leap_after",
+      "date_of_birth": "2024-02-29",
+      "as_of": "2025-03-01",
+      "expected_age_years": 1,
+      "eligible_3_to_under_8": false
+    }
+  ]
+}
