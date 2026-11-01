@@ -67,11 +67,11 @@ async function updateUserMetadata(userId, metadata, conn) {
 // Helper para obtener suscripcion activa/trial
 async function getUserSubscription(userId, conn) {
   const [rows] = await conn.execute(`
-    SELECT s.*, sp.nombre as plan_name 
+    SELECT s.*, sp.code as plan_code, sp.nombre as plan_name
     FROM subscriptions s 
     LEFT JOIN subscription_plans sp ON s.plan_id = sp.id 
-    WHERE s.user_id = ? AND s.estado IN ('trial', 'activa') 
-    ORDER BY s.created_at DESC LIMIT 1
+    WHERE s.user_id = ? AND s.estado IN ('trial', 'activa', 'active')
+    ORDER BY CASE WHEN s.estado IN ('activa','active') AND s.fecha_fin > NOW() THEN 0 WHEN s.estado='trial' AND s.fecha_fin > NOW() THEN 1 ELSE 2 END, s.fecha_fin DESC, s.id DESC LIMIT 1
   `, [userId]);
   return rows.length > 0 ? rows[0] : null;
 }
@@ -186,7 +186,7 @@ exports.login = async (req, res) => {
     let planName = 'free';
 
     if (subscription) {
-      planName = subscription.plan_name || 'free';
+      planName = subscription.plan_code || subscription.plan_name || 'free';
       subscriptionExpiresAt = subscription.fecha_fin;
       if (subscription.estado === 'trial' && new Date(subscription.fecha_fin) > now) {
         subscriptionStatus = 'trial';
@@ -987,6 +987,25 @@ exports.getProfileLocation = async (req, res) => {
   }
 };
 
+// Used only inside the caller's existing transaction. The therapist row lock
+// serializes capacity checks; the assignment rows use a current locking read.
+async function lockAvailableOnboardingTherapist(conn, candidates) {
+  for (const candidate of candidates) {
+    const [rows] = await conn.execute(
+      "SELECT id,metadata FROM users WHERE id=? AND user_type='therapist' AND status='active' FOR UPDATE",
+      [candidate.therapist_id]);
+    if (!rows.length) continue;
+    let meta;
+    try { meta = typeof rows[0].metadata === 'string' ? JSON.parse(rows[0].metadata) : (rows[0].metadata || {}); }
+    catch { continue; }
+    const capacity = Number(meta.max_patients ?? 20);
+    if (!Number.isSafeInteger(capacity) || capacity <= 0) continue;
+    const [assigned] = await conn.execute('SELECT id FROM client_profiles WHERE assigned_therapist_id=? FOR UPDATE', [candidate.therapist_id]);
+    if (assigned.length < capacity) return { ...candidate, metadata: rows[0].metadata };
+  }
+  return null;
+}
+
 exports.createQuickProfile = async (req, res) => {
   let conn;
   let discardConnection = false;
@@ -1136,46 +1155,36 @@ exports.createQuickProfile = async (req, res) => {
     }
     const planId = planRows.length > 0 ? planRows[0].id : null;
 
-    // Verificar suscripción existente
+    // Onboarding never rewrites an existing entitlement, price, or cancellation.
     const [existingSub] = await conn.execute(
-      'SELECT id FROM subscriptions WHERE user_id = ? AND estado IN (?, ?)',
-      [req.user.id, 'trial', 'activa']
+      `SELECT s.*, sp.code AS plan_code FROM subscriptions s
+       LEFT JOIN subscription_plans sp ON sp.id=s.plan_id
+       WHERE s.user_id=? ORDER BY CASE WHEN s.estado IN ('activa','active') AND s.fecha_fin > NOW() THEN 0 WHEN s.estado='trial' AND s.fecha_fin > NOW() THEN 1 ELSE 2 END, s.fecha_fin DESC, s.id DESC LIMIT 1 FOR UPDATE`, [req.user.id]
     );
-
-    if (existingSub.length > 0) {
-      // ✅ Solo actualizar si planId no es null
-      if (planId !== null) {
-        await conn.execute(
-          `UPDATE subscriptions 
-   SET plan_id = ?, estado = 'activa', billing_cycle = 'mensual',
-       fecha_inicio = ?, fecha_fin = ?, terms_accepted = ?, cancel_at_period_end = 0
-   WHERE id = ?`,
-          [planId, now, endDate, JSON.stringify({ accepted: true }), existingSub[0].id]
-        );
-      } else {
-        await conn.execute(
-          `UPDATE subscriptions 
-   SET estado = 'activa', fecha_inicio = ?, fecha_fin = ?, terms_accepted = ?
-   WHERE id = ?`,
-          [now, endDate, JSON.stringify({ accepted: true }), existingSub[0].id]
-        );
-      }
-    } else {
+    const preservedSubscription = existingSub[0] || null;
+    if (!preservedSubscription) {
       await conn.execute(
-        `INSERT INTO subscriptions 
+        `INSERT INTO subscriptions
          (user_id, plan_id, estado, billing_cycle, fecha_inicio, fecha_fin, terms_accepted, cancel_at_period_end)
          VALUES (?, ?, 'activa', 'mensual', ?, ?, ?, 0)`,
         [req.user.id, planId, now, endDate, JSON.stringify({ accepted: true })]
       );
     }
+    const subscriptionEnd = preservedSubscription ? new Date(preservedSubscription.fecha_fin) : endDate;
+    const subscriptionStart = preservedSubscription ? new Date(preservedSubscription.fecha_inicio) : now;
+    const subscriptionPlan = preservedSubscription ? preservedSubscription.plan_code : 'therapist';
+    const subscriptionStatus = subscriptionEnd <= now || (preservedSubscription && !['trial','activa','active'].includes(preservedSubscription.estado)) ? 'expired' : preservedSubscription?.estado === 'trial' ? 'trial' : 'active';
 
     // 3b. Asignar terapeuta
-    let assignedTherapistId = null;
+    const [assignmentRows] = preservedSubscription ? await conn.execute('SELECT assigned_therapist_id FROM client_profiles WHERE id=?', [clientId]) : [[]];
+    let assignedTherapistId = assignmentRows[0]?.assigned_therapist_id || null;
     let assignmentDetails = null;
     const childCondition = diagnosticoPrincipal || null;
+    const therapistEntitled = subscriptionStatus === 'trial' || (subscriptionStatus === 'active' && ['Therapist','therapist'].includes(subscriptionPlan));
+    const needsTherapistAssignment = therapistEntitled && assignedTherapistId === null;
 
     // ✅ CORREGIDO: usar conn.execute, no conn.query
-    const [available] = await conn.execute(
+    const [available] = !needsTherapistAssignment ? [[]] : await conn.execute(
       `SELECT u.id as therapist_id, u.name, u.metadata,
         (SELECT COUNT(*) FROM client_profiles cp WHERE cp.assigned_therapist_id = u.id) as active_patients
        FROM users u
@@ -1192,7 +1201,7 @@ exports.createQuickProfile = async (req, res) => {
       }
     });
 
-    if (withCapacity.length > 0) {
+    if (needsTherapistAssignment && withCapacity.length > 0) {
       const scored = withCapacity.map(t => {
         let score = 0;
         try {
@@ -1219,9 +1228,8 @@ exports.createQuickProfile = async (req, res) => {
 
       scored.sort((a, b) => b.score - a.score);
 
-      const topN = Math.min(3, scored.length);
-      const selected = scored[Math.floor(Math.random() * topN)];
-
+      const selected = await lockAvailableOnboardingTherapist(conn, scored);
+      if (selected) {
       let selectedMeta = {};
       try {
         selectedMeta = typeof selected.metadata === 'string'
@@ -1264,6 +1272,7 @@ exports.createQuickProfile = async (req, res) => {
         'UPDATE users SET metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?',
         [JSON.stringify(metaUpdate), req.user.id]
       );
+      }
     }
 
     await conn.commit();
@@ -1307,10 +1316,10 @@ exports.createQuickProfile = async (req, res) => {
       registration_completed: 1,
       clientId: clientId,
       ia_enabled: true,
-      subscription_status: 'active',
-      plan: 'therapist',
-      subscription_start: now.toISOString(),
-      subscription_end: endDate.toISOString(),
+      subscription_status: subscriptionStatus,
+      plan: subscriptionPlan,
+      subscription_start: subscriptionStart.toISOString(),
+      subscription_end: subscriptionEnd.toISOString(),
       assigned_therapist_id: assignedTherapistId,
       therapist_name: assignmentDetails?.name || null,
       created_at: new Date().toISOString()
@@ -1318,16 +1327,16 @@ exports.createQuickProfile = async (req, res) => {
 
     res.json({
       success: true,
-      message: "¡Perfil creado! Tu terapia IA está lista y tienes 30 días de plan Therapist.",
+      message: "¡Perfil guardado! Puedes consultar tu plan y su vigencia en Suscripción.",
       clientId,
       token: newToken,
       subscription: {
-        plan: 'therapist',
-        status: 'active',
-        billing_cycle: 'monthly',
-        start_date: now.toISOString(),
-        end_date: endDate.toISOString(),
-        days_remaining: 30
+        plan: subscriptionPlan,
+        status: subscriptionStatus,
+        billing_cycle: preservedSubscription?.billing_cycle || 'mensual',
+        start_date: subscriptionStart.toISOString(),
+        end_date: subscriptionEnd.toISOString(),
+        days_remaining: Math.max(0, Math.ceil((subscriptionEnd - now) / 86400000))
       },
       therapist: assignmentDetails || null,
       terapia: terapiaData.terapia,

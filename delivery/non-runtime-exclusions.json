@@ -1,0 +1,4 @@
+{
+  "reason": "Exclude npm command symlinks and bcrypt compiler intermediates. Runtime entry is node server.js; reviewed native bcrypt_lib.node retained. No app source excluded.",
+  "files": []
+}

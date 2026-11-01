@@ -24,7 +24,7 @@ function load(file, modules, logs) {
 
 function harness({ owner = 101, childExists = true, ownerAccountExists = true, claims = { id: 101, roles: ['parent'] },
   failAt = null, failRollback = false, failRecalculation = false, reassignBeforeLock = false,
-  requestReassignmentAfterLock = false } = {}) {
+  requestReassignmentAfterLock = false, sessionMetadata = {}, sessionAccountExists = true } = {}) {
   const child = { id: 202, user_id: owner, assigned_therapist_id: 303,
     avatar_emoji: 'old', avatar_name: 'old', avatar_category: 'old',
     objetivos: { retained: true }, comunicacion: { retained: true },
@@ -99,6 +99,7 @@ function harness({ owner = 101, childExists = true, ownerAccountExists = true, c
   } };
   const controller = load('controllers/auth.controller.js', {
     ...loadVerificationServices(),
+    '../services/sessionVersion': require('../services/sessionVersion'),
     jsonwebtoken: jwt, bcryptjs: {}, '../config/jwt': {},
     '../config/db': { async getConnection() {
       calls.connections++; if (failAt === 'connection') throw privateError(); return connection;
@@ -115,7 +116,14 @@ function harness({ owner = 101, childExists = true, ownerAccountExists = true, c
     sharp() { throw new Error('Unexpected image work'); }, 'google-auth-library': { OAuth2Client: class {} },
     '../services/locationCatalog': {}, '../services/emailService': {}, '../utils/codeGenerator': {},
   }, calls.logs);
-  const middleware = load('middlewares/auth.middleware.js', { jsonwebtoken: jwt, '../config/jwt': {} }, calls.logs);
+  const middleware = load('middlewares/auth.middleware.js', {
+    jsonwebtoken: jwt, '../config/jwt': {}, '../services/sessionVersion': require('../services/sessionVersion'),
+    '../config/db': { async execute(sql, params) {
+      assert.equal(sql, 'SELECT CAST(id AS CHAR) AS id, CAST(metadata AS CHAR) AS metadata FROM users WHERE id = ?');
+      assert.equal(typeof params[0], 'string');
+      return [sessionAccountExists && ['101','303'].includes(params[0]) ? [{ id:params[0], metadata:JSON.stringify(sessionMetadata) }] : []];
+    } }
+  }, calls.logs);
   const routes = [];
   const router = { get(...args) { routes.push(['get', ...args]); }, post(...args) { routes.push(['post', ...args]); } };
   load('routes/auth.routes.js', { express: { Router: () => router }, '../controllers/auth.controller': controller,
@@ -298,3 +306,13 @@ for (const fixture of [{ failAt: 'begin', failRollback: true }, { owner: 909, fa
     assert.doesNotMatch(JSON.stringify([res.body, h.calls.logs]), /secret-clinical-fixture|Synthetic private child data/);
   });
 }
+
+test('profile route rejects revoked, malformed and missing sessions before clinical SQL', async()=>{
+ for(const options of [{claims:{id:101,sv:0},sessionMetadata:{auth_session_version:1}}, {claims:{id:101,sv:'1'}}, {sessionMetadata:{auth_session_version:'1'}}, {sessionAccountExists:false}]) {
+  const h=harness(options);const res=await h.invoke();assert.equal(res.statusCode,401);assert.equal(h.calls.connections,0);assert.equal(h.calls.external.length,0);
+ }
+});
+test('profile route accepts matching nonzero session version using real sessionVersion checks',async()=>{
+ const h=harness({claims:{id:101,sv:3,roles:['parent']},sessionMetadata:{auth_session_version:3}});
+ assert.equal((await h.invoke()).statusCode,200);assert.equal(h.calls.commits,1);
+});

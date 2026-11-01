@@ -31,6 +31,8 @@ function createHarness({ existingUser = null, failOnSql = () => false, locationU
     commit: async () => { calls.commits++; }, release: () => { calls.releases++; },
     execute: async (sql, params = []) => {
       calls.execute.push({ sql, params });
+      if (sql.startsWith('SELECT CAST(id AS CHAR) AS id, CAST(metadata AS CHAR) AS metadata FROM users')) return [[{id:String(account.id),metadata:JSON.stringify(account.metadata)}]];
+      if (sql.includes("'$.auth_session_version', ?")) { account.metadata.auth_session_version=params[0]; return [{affectedRows:1}]; }
       if (sql.startsWith('SELECT GET_LOCK')) return [[{acquired: 1}]];
       if (sql.startsWith('SELECT RELEASE_LOCK')) return [[{released: 1}]];
       if (failOnSql(sql)) {
@@ -40,7 +42,7 @@ function createHarness({ existingUser = null, failOnSql = () => false, locationU
         throw error;
       }
       if (sql === 'SELECT id FROM users WHERE LOWER(email) = ?') return [existingUser || inserted ? [{id: account.id}] : []];
-      if (sql.startsWith('SELECT id, email, name, password, status, user_type, is_verified, metadata')) return [existingUser || inserted ? [{...account, metadata: JSON.stringify(account.metadata)}] : []];
+      if (sql.startsWith('SELECT id, email, name, password, status, user_type, is_verified, CAST(metadata AS CHAR) AS metadata')) return [existingUser || inserted ? [{...account, metadata: JSON.stringify(account.metadata)}] : []];
       if (sql.startsWith('INSERT INTO users')) {
         inserted = true;
         [account.email, account.name, account.password, account.status, account.user_type, account.is_verified] = params;
@@ -70,6 +72,7 @@ function createHarness({ existingUser = null, failOnSql = () => false, locationU
   const locationService = createLocationCatalogService({ catalog, redisProvider: async () => null });
   const modules = {
     ...loadVerificationServices(),
+    '../services/sessionVersion': require('../services/sessionVersion'),
     jsonwebtoken: { sign: () => 'test-token' }, bcryptjs: { hash: async () => 'test-hash',
       compare: async (password, hash) => { calls.passwordChecks++; return password === credentials.clave && hash === 'existing-test-hash'; } },
     '../config/db': { getConnection: async () => { calls.connections++; return connection; } },

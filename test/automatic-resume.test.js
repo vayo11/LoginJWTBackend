@@ -23,6 +23,8 @@ function fixture() {
  async function query(raw,p=[],transaction=false){
   const q=raw.trim().replace(/\s+/g,' ');state.sql.push({q,p:[...p],transaction});
   if(state.dbFailure || state.failSql?.(q,p))throw Error('synthetic private SQL error');
+  if(q.startsWith('SELECT CAST(id AS CHAR) AS id, CAST(metadata AS CHAR) AS metadata FROM users')){assert.equal(transaction,true);assert.match(q,/FOR UPDATE$/);return[state.users.filter(u=>String(u.id)===String(p[0])).map(clone)];}
+  if(q === 'SELECT * FROM users WHERE id = ? FOR UPDATE'){assert.equal(transaction,true);return[state.users.filter(u=>u.id===p[0]).map(clone)];}
   if(q.startsWith('SELECT GET_LOCK'))return [[{acquired:1}]];
   if(q.startsWith('SELECT RELEASE_LOCK'))return [[{released:1}]];
   if(q === 'SELECT id FROM users WHERE LOWER(email) = ?')return[state.users.filter(u=>u.email.toLowerCase()===p[0]).map(u=>({id:u.id}))];
@@ -51,6 +53,7 @@ function fixture() {
   let active=false;const advisory=new Map(),rows=new Map(),undo=new Map(),created=new Set();let subscriptions=[];
   const unlockRows=()=>{for(const release of rows.values())release();rows.clear();};
   return{async beginTransaction(){assert.equal(active,false);active=true;undo.clear();created.clear();subscriptions=structuredClone(state.subscriptions);},
+   async query(q,p=[]){return this.execute(q,p);},
    async execute(q,p=[]){
     if(q.includes('GET_LOCK')){advisory.set(p[0],await acquire('identity:'+p[0]));return query(q,p,active);}
     if(q.includes('RELEASE_LOCK')){assert.ok(advisory.has(p[0]));advisory.get(p[0])();advisory.delete(p[0]);return query(q,p,active);}
@@ -66,7 +69,7 @@ function fixture() {
  const jwt={sign(claims,secret,options){const token='synthetic-'+state.tokens.size;state.tokens.set(token,{claims:{...claims},options});return token;},verify(token,secret,options){assert.deepEqual([...options.algorithms],['HS256']);if(!state.tokens.has(token))throw Error('bad token');return state.tokens.get(token).claims;}};
  const helperDependencies={'node:crypto':require('node:crypto'),'../config/jwt':{jwtSecret:'synthetic-only'}};
  const services={'../services/emailVerification':load('services/emailVerification.js',helperDependencies),'../services/identityLock':load('services/identityLock.js',helperDependencies),'../utils/codeGenerator':{generateOTP(){throw Error('Legacy OTP helper must not be used');}}};
- const modules={...services,jsonwebtoken:jwt,bcryptjs:{hash:async(p,cost)=>{state.hashes.push({p,cost});return hash(p);},compare:async(p,h)=>{state.compares.push({p,h});return hash(p)===h;}},'../config/db':pool,'../config/jwt':{jwtSecret:'synthetic-only'},axios:{},'@azure/storage-blob':{BlobServiceClient:{fromConnectionString:()=>({getContainerClient:()=>({})})}},sharp(){throw Error('unexpected image');},'google-auth-library':{OAuth2Client:class{}},'../services/locationCatalog':{LocationError:class extends Error{}},'../services/emailService':Object.fromEntries(['sendVerificationEmail','sendPasswordResetEmail','sendWelcomeEmail','sendUpgradeEmail'].map(kind=>[kind,async(...args)=>{state.mail.push({kind,args});if(state.mailHook)await state.mailHook(kind,args);return{success:!state.mailFailure};}]))};
+ const modules={'../services/sessionVersion':require('../services/sessionVersion'),...services,jsonwebtoken:jwt,bcryptjs:{hash:async(p,cost)=>{state.hashes.push({p,cost});return hash(p);},compare:async(p,h)=>{state.compares.push({p,h});return hash(p)===h;}},'../config/db':pool,'../config/jwt':{jwtSecret:'synthetic-only'},axios:{},'@azure/storage-blob':{BlobServiceClient:{fromConnectionString:()=>({getContainerClient:()=>({})})}},sharp(){throw Error('unexpected image');},'google-auth-library':{OAuth2Client:class{}},'../services/locationCatalog':{LocationError:class extends Error{}},'../services/emailService':Object.fromEntries(['sendVerificationEmail','sendPasswordResetEmail','sendWelcomeEmail','sendUpgradeEmail'].map(kind=>[kind,async(...args)=>{state.mail.push({kind,args});if(state.mailHook)await state.mailHook(kind,args);return{success:!state.mailFailure};}]))};
  const controller=load('controllers/auth.controller.js',modules);
  async function invoke(name,body){const res=response();await controller[name]({body},res);return res;}
  function user(overrides={}){const u={id:nextId++,email:'synthetic@example.invalid',name:'Synthetic',password:hash('original-password'),status:'active',user_type:'parent',is_verified:1,metadata:{auth_provider:'local',location:{keep:true}},...overrides};state.users.push(u);return u;}

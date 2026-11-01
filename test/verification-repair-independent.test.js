@@ -23,6 +23,8 @@ function fixture() {
  async function query(raw,p=[],transaction=false){
   const q=raw.trim().replace(/\s+/g,' ');state.sql.push({q,p:[...p],transaction});
   if(state.dbFailure || state.failSql?.(q,p))throw Error('synthetic private SQL error');
+  if(q.startsWith('SELECT CAST(id AS CHAR) AS id, CAST(metadata AS CHAR) AS metadata FROM users')){assert.equal(transaction,true);assert.match(q,/FOR UPDATE$/);return[state.users.filter(u=>String(u.id)===String(p[0])).map(clone)];}
+  if(q === 'SELECT * FROM users WHERE id = ? FOR UPDATE'){assert.equal(transaction,true);return[state.users.filter(u=>u.id===p[0]).map(clone)];}
   if(q.startsWith('SELECT GET_LOCK'))return [[{acquired:1}]];
   if(q.startsWith('SELECT RELEASE_LOCK'))return [[{released:1}]];
   if(q === 'SELECT id FROM users WHERE LOWER(email) = ?')return[state.users.filter(u=>u.email.toLowerCase()===p[0]).map(u=>({id:u.id}))];
@@ -49,6 +51,7 @@ function fixture() {
   let active=false;const advisory=new Map(),rows=new Map(),undo=new Map(),created=new Set();let subscriptions=[];
   const unlockRows=()=>{for(const release of rows.values())release();rows.clear();};
   return{async beginTransaction(){assert.equal(active,false);active=true;undo.clear();created.clear();subscriptions=structuredClone(state.subscriptions);},
+   async query(q,p=[]){return this.execute(q,p);},
    async execute(q,p=[]){
     if(q.includes('GET_LOCK')){advisory.set(p[0],await acquire('identity:'+p[0]));return query(q,p,active);}
     if(q.includes('RELEASE_LOCK')){assert.ok(advisory.has(p[0]));advisory.get(p[0])();advisory.delete(p[0]);return query(q,p,active);}
@@ -64,7 +67,7 @@ function fixture() {
  const jwt={sign(claims,secret,options){const token='synthetic-'+state.tokens.size;state.tokens.set(token,{claims:{...claims},options});return token;},verify(token,secret,options){assert.deepEqual([...options.algorithms],['HS256']);if(!state.tokens.has(token))throw Error('bad token');return state.tokens.get(token).claims;}};
  const helperDependencies={'node:crypto':require('node:crypto'),'../config/jwt':{jwtSecret:'synthetic-only'}};
  const services={'../services/emailVerification':load('services/emailVerification.js',helperDependencies),'../services/identityLock':load('services/identityLock.js',helperDependencies),'../utils/codeGenerator':{generateOTP(){throw Error('Legacy OTP helper must not be used');}}};
- const modules={...services,jsonwebtoken:jwt,bcryptjs:{hash:async(p,cost)=>{state.hashes.push({p,cost});return hash(p);},compare:async(p,h)=>{state.compares.push({p,h});return hash(p)===h;}},'../config/db':pool,'../config/jwt':{jwtSecret:'synthetic-only'},axios:{},'@azure/storage-blob':{BlobServiceClient:{fromConnectionString:()=>({getContainerClient:()=>({})})}},sharp(){throw Error('unexpected image');},'google-auth-library':{OAuth2Client:class{}},'../services/locationCatalog':{LocationError:class extends Error{}},'../services/emailService':Object.fromEntries(['sendVerificationEmail','sendPasswordResetEmail','sendWelcomeEmail','sendUpgradeEmail'].map(kind=>[kind,async(...args)=>{state.mail.push({kind,args});if(state.mailHook)await state.mailHook(kind,args);return{success:!state.mailFailure};}]))};
+ const modules={'../services/sessionVersion':require('../services/sessionVersion'),...services,jsonwebtoken:jwt,bcryptjs:{hash:async(p,cost)=>{state.hashes.push({p,cost});return hash(p);},compare:async(p,h)=>{state.compares.push({p,h});return hash(p)===h;}},'../config/db':pool,'../config/jwt':{jwtSecret:'synthetic-only'},axios:{},'@azure/storage-blob':{BlobServiceClient:{fromConnectionString:()=>({getContainerClient:()=>({})})}},sharp(){throw Error('unexpected image');},'google-auth-library':{OAuth2Client:class{}},'../services/locationCatalog':{LocationError:class extends Error{}},'../services/emailService':Object.fromEntries(['sendVerificationEmail','sendPasswordResetEmail','sendWelcomeEmail','sendUpgradeEmail'].map(kind=>[kind,async(...args)=>{state.mail.push({kind,args});if(state.mailHook)await state.mailHook(kind,args);return{success:!state.mailFailure};}]))};
  const controller=load('controllers/auth.controller.js',modules);
  async function invoke(name,body){const res=response();await controller[name]({body},res);return res;}
  function user(overrides={}){const u={id:nextId++,email:'synthetic@example.invalid',name:'Synthetic',password:hash('original-password'),status:'active',user_type:'parent',is_verified:1,metadata:{auth_provider:'local',location:{keep:true}},...overrides};state.users.push(u);return u;}
@@ -77,12 +80,12 @@ const verificationMail=h=>h.state.mail.filter(m=>m.kind==='sendVerificationEmail
 const proof=h=>({email:reg.correo,code:verificationMail(h).at(-1).args[1],newPassword:finalPassword});
 const pending=(h,overrides={})=>h.user({status:'inactive',is_verified:0,metadata:{auth_provider:'local',registration_completed:false,location:{keep:true},private_profile:{keep:true},auth_session_version:7},...overrides});
 const challenge=u=>u.metadata.auth_challenges.email_verification;
-test('proof atomically replaces attacker-known signup password and preserves token-only legacy JWT contract',async()=>{
+test('proof atomically replaces attacker-known signup password and issues the incremented session version without exposing user data',async()=>{
  const h=fixture();await h.invoke('registerWithVerification',reg);await h.invoke('registerWithVerification',{...reg,clave:'different-attacker-password'});
  assert.equal(h.state.users.length,1);assert.equal(h.state.tokens.size,0);assert.equal((await h.invoke('login',{email:reg.correo,password:reg.clave})).statusCode,403);
  const body=proof(h);assert.equal((await h.invoke('verifyEmail',{email:body.email,code:body.code})).statusCode,400);assert.equal(h.state.tokens.size,0);
  const res=await h.invoke('verifyEmail',body);assert.equal(res.statusCode,200);assert.equal(res.body.user,undefined);assert.equal(res.body.requiresProfile,true);
- const claims=h.state.tokens.get(res.body.token).claims;assert.equal(claims.sv,undefined);assert.deepEqual([...claims.roles],['parent']);assert.equal(h.state.users[0].metadata.auth_session_version,undefined);
+ const claims=h.state.tokens.get(res.body.token).claims;assert.equal(claims.sv,1);assert.deepEqual([...claims.roles],['parent']);assert.equal(h.state.users[0].metadata.auth_session_version,1);
  for(const password of [reg.clave,'different-attacker-password'])assert.equal((await h.invoke('login',{email:reg.correo,password})).statusCode,401);
  assert.equal((await h.invoke('login',{email:reg.correo,password:finalPassword})).statusCode,200);assert.equal(h.state.subscriptions.length,1);
 });
@@ -91,10 +94,10 @@ test('parallel registration and proof create one pending account and one trial; 
  assert.equal(h.state.users.length,1);assert.equal(verificationMail(h).length,1);assert.equal(h.state.tokens.size,0);
  const body=proof(h),results=await Promise.all([h.invoke('verifyEmail',body),h.invoke('verifyEmail',body)]);assert.deepEqual(results.map(r=>r.statusCode).sort(),[200,400]);assert.equal(h.state.subscriptions.length,1);assert.equal(h.state.tokens.size,1);assert.equal((await h.invoke('verifyEmail',body)).statusCode,400);
 });
-test('resend issues only email proof, keeps all unrelated metadata and existing version',async()=>{
+test('resend issues only email proof, keeps unrelated metadata and increments the existing session version on proof',async()=>{
  const h=fixture();const u=pending(h);await h.invoke('resendVerificationCode',{email:u.email});const before=structuredClone(u.metadata);
  assert.equal(verificationMail(h).length,1);assert.equal(h.state.sql.some(x=>x.q.includes('verification_codes')),false);assert.equal(h.state.users.length,1);
- assert.equal((await h.invoke('verifyEmail',proof(h))).statusCode,200);assert.deepEqual(u.metadata.location,before.location);assert.deepEqual(u.metadata.private_profile,before.private_profile);assert.equal(u.metadata.auth_session_version,7);assert.equal(challenge(u).used,true);
+ assert.equal((await h.invoke('verifyEmail',proof(h))).statusCode,200);assert.deepEqual(u.metadata.location,before.location);assert.deepEqual(u.metadata.private_profile,before.private_profile);assert.equal(u.metadata.auth_session_version,8);assert.equal(challenge(u).used,true);
 });
 test('unknown, active, non-parent and social accounts have generic resend responses without issuing proof',async()=>{
  const bodies=[];for(const kind of ['unknown','active','therapist','social','completed']){const h=fixture();if(kind!=='unknown')pending(h,kind==='active'?{status:'active',is_verified:1}:kind==='therapist'?{user_type:'therapist'}:kind==='social'?{metadata:{auth_provider:'google'}}:{metadata:{auth_provider:'local',registration_completed:true}});const res=await h.invoke('resendVerificationCode',{email:reg.correo});assert.equal(res.statusCode,200);bodies.push(JSON.stringify(res.body));assert.equal(verificationMail(h).length,0);assert.equal(h.state.tokens.size,0);}assert.equal(new Set(bodies).size,1);

@@ -1,0 +1,8 @@
+{
+  "kind": "backend",
+  "service": "LoginJWTBackend",
+  "references": {
+    "disabled": "reference-disabled.json"
+  },
+  "native_load_test": "require('sharp')"
+}

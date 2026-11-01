@@ -23,7 +23,9 @@ function mergePatch(target, patch) {
 // Isolated model of the existing SQL transaction. No real resources or secrets.
 function createHarness({ metadata = {}, parentExists = true, parentType = 'parent',
   existingClientId = null, storedString = false, failOnSql = () => false,
-  failConnection = false, failRollback = false, failDestroy = false, withTherapist = false } = {}) {
+  failConnection = false, failRollback = false, failDestroy = false, withTherapist = false,
+  existingTherapistId = withTherapist ? 72 : null, therapistCapacity = 20, therapistCount = 0,
+  subscription = { id: 91, plan_code: 'IA', estado: 'activa', fecha_inicio: '2026-10-01', fecha_fin: '2027-12-31', billing_cycle: 'anual', cancel_at_period_end: 1 } } = {}) {
   const account = { id: 42, name: 'Synthetic parent', metadata: structuredClone(metadata) };
   const calls = { connections: 0, begin: 0, execute: [], releases: 0, destroys: 0, commits: 0, rollbacks: 0, logs: [], ai: [], tokens: [] };
   let original;
@@ -57,13 +59,16 @@ function createHarness({ metadata = {}, parentExists = true, parentType = 'paren
       } else assert.equal(params[2], 42);
       return [{ affectedRows: 1 }];
     }
+    if (sql.startsWith('SELECT id,metadata FROM users')) return [[{id:72,metadata:{max_patients:therapistCapacity}}]];
+    if (sql.startsWith('SELECT id FROM client_profiles WHERE assigned_therapist_id')) return [Array.from({length:therapistCount},(_,i)=>({id:100+i}))];
     if (sql.startsWith('SELECT id FROM client_profiles')) {
       assert.deepEqual([...params], [42]);
       return [existingClientId === null ? [] : [{ id: existingClientId }]];
     }
     if (/INSERT INTO client_profiles/.test(sql)) return [{ insertId: 71 }];
     if (sql.startsWith('SELECT id FROM subscription_plans')) return [[{ id: 3 }]];
-    if (sql.startsWith('SELECT id FROM subscriptions')) return [[{ id: 91 }]];
+    if (sql.startsWith('SELECT s.*, sp.code AS plan_code')) return [subscription ? [{...subscription}] : []];
+    if (sql.startsWith('SELECT assigned_therapist_id')) return [[{ assigned_therapist_id: existingTherapistId }]];
     if (/SELECT u.id as therapist_id/.test(sql)) return [withTherapist ? [{ therapist_id: 72, name: 'Synthetic therapist', metadata: { specialty: 'Synthetic specialty' } }] : []];
     if (sql.startsWith('UPDATE users SET metadata = JSON_MERGE_PATCH')) {
       assert.equal(params[1], 42);
@@ -82,6 +87,7 @@ function createHarness({ metadata = {}, parentExists = true, parentType = 'paren
   const locationService = createLocationCatalogService({ catalog, redisProvider: async () => null });
   const modules = {
     ...loadVerificationServices(),
+    '../services/sessionVersion': require('../services/sessionVersion'),
     jsonwebtoken: { sign: payload => { calls.tokens.push(payload); return 'synthetic-token'; } }, bcryptjs: {},
     '../config/db': { execute, getConnection: async () => { calls.connections++; if (failConnection) throw new Error(validLocation.addressLine); return connection; } },
     '../config/jwt': {},
@@ -218,8 +224,8 @@ test('supported temporary JWT with only id/email and no role claim can save pare
   assert.equal(res.statusCode, 200);
 });
 
-test('later therapist metadata patch preserves the saved location and other metadata', async () => {
-  const h = createHarness({ withTherapist: true, metadata: { custom: { keep: true } } });
+test('existing therapist assignment and saved location survive onboarding without reassigning', async () => {
+  const h = createHarness({ withTherapist: true, metadata: { custom: { keep: true }, assigned_therapist_id: 72 } });
   const res = await save(h);
   assert.equal(res.statusCode, 200);
   assert.deepEqual(h.account.metadata.location, h.expected(validLocation));
@@ -307,4 +313,40 @@ test('new read and existing save are guarded by the identical authentication mid
   const source = fs.readFileSync(path.join(__dirname, '../routes/auth.routes.js'), 'utf8');
   assert.match(source, /router\.get\('\/profile-location', authenticate, authController\.getProfileLocation\)/);
   assert.match(source, /router\.post\('\/quick-profile', authenticate, authController\.createQuickProfile\)/);
+});
+
+ test('onboarding preserves existing plan, later expiry and cancellation; response and JWT agree', async () => {
+  const h = createHarness(); const res = await save(h);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.subscription.plan, 'IA');
+  assert.equal(res.body.subscription.end_date, '2027-12-31T00:00:00.000Z');
+  assert.equal(h.calls.tokens[0].subscription_end, res.body.subscription.end_date);
+  assert.equal(h.calls.tokens[0].plan, 'IA');
+  assert.equal(h.calls.execute.filter(c => /UPDATE subscriptions|INSERT INTO subscriptions/.test(c.sql)).length, 0);
+});
+
+for (const [label, state, plan, end, shouldAssign] of [
+ ['valid trial', 'trial', 'Trial', '2099-01-01', true],
+ ['valid therapist', 'activa', 'Therapist', '2099-01-01', true],
+ ['valid lowercase therapist', 'active', 'therapist', '2099-01-01', true],
+ ['IA only', 'activa', 'IA', '2099-01-01', false],
+ ['expired therapist', 'activa', 'Therapist', '2000-01-01', false],
+ ['cancelled therapist', 'cancelada', 'Therapist', '2099-01-01', false]
+]) test(`onboarding missing assignment honors ${label} entitlement without rewriting subscription`, async()=>{
+ const h=createHarness({withTherapist:true,existingTherapistId:null,subscription:{id:91,estado:state,plan_code:plan,fecha_inicio:'2026-10-01',fecha_fin:end,billing_cycle:'mensual',cancel_at_period_end:1}});
+ const res=await save(h);assert.equal(res.statusCode,200);
+ assert.equal(h.calls.execute.some(c=>c.sql.startsWith('UPDATE client_profiles SET assigned_therapist_id')),shouldAssign);
+ assert.equal(h.calls.execute.some(c=>/UPDATE subscriptions|INSERT INTO subscriptions/.test(c.sql)),false);
+ if(shouldAssign){assert.equal(res.body.token,'synthetic-token');assert.equal(h.calls.tokens[0].assigned_therapist_id,72);assert.ok(h.calls.execute.some(c=>c.sql.includes("status='active' FOR UPDATE")));}
+});
+for(const [capacity,count] of [[0,0],[1,1]])test(`onboarding cannot exceed locked capacity ${capacity}/${count}`,async()=>{
+ const h=createHarness({withTherapist:true,existingTherapistId:null,therapistCapacity:capacity,therapistCount:count,subscription:{id:91,estado:'activa',plan_code:'Therapist',fecha_inicio:'2026-10-01',fecha_fin:'2099-01-01',billing_cycle:'mensual'}});
+ const res=await save(h);assert.equal(res.statusCode,200);
+ assert.equal(h.calls.execute.some(c=>c.sql.startsWith('UPDATE client_profiles SET assigned_therapist_id')),false);
+});
+test('onboarding preserves nonnull assignment even with other therapists available',async()=>{
+ const h=createHarness({withTherapist:true,existingTherapistId:88,metadata:{assigned_therapist_id:88},subscription:{id:91,estado:'activa',plan_code:'Therapist',fecha_inicio:'2026-10-01',fecha_fin:'2099-01-01',billing_cycle:'mensual'}});
+ const res=await save(h);assert.equal(res.statusCode,200);assert.equal(h.calls.tokens[0].assigned_therapist_id,88);
+ assert.equal(h.calls.execute.some(c=>c.sql.startsWith('UPDATE client_profiles SET assigned_therapist_id')),false);
+ assert.equal(h.calls.execute.some(c=>c.sql.startsWith('SELECT id,metadata FROM users')),false);
 });

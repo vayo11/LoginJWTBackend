@@ -1,0 +1,17 @@
+{
+  "config/db.js": "3730fd90811700e67d6a38a9ff95ec52c178cb07df596e8a72902e5e10165844",
+  "config/mysqlTls.js": "158a485a2ba667f7853c98fcbc26cedf6af9a962492c6fabe1f0907be41f542e",
+  "controllers/auth.controller.js": "b3ed8310c0dde7eae36c829417fe852975eb3066d30776f5f5b8721145538d2c",
+  "delivery/README.md": "478b831ada3dc68493d095ce06718754cd81f5481fb5843fa378360137f2afce",
+  "delivery/VALIDATION.md": "de9a85e8c0fb77d5bf85ff6976ab5a505df158f8c1d719a40f942ec3a8265a2a",
+  "delivery/non-runtime-exclusions.json": "13b64c7fe1dc67858ae33bf55546a119bd58ec0ee4edc30080ccd4a47d89c719",
+  "delivery/package-dev.py": "950191d67fef8607e943941770750162c521e4fdbcc0434119b6da1ca1083ae0",
+  "delivery/recipe.json": "207c37f290f3680a2b403171055b292698a0ff82e97105615464c87a944625aa",
+  "delivery/reference-disabled.json": "47acc4aed33a395b1c8298c5007ada8f082dbbc70668287d725e5221cfee3d8a",
+  "test/automatic-resume.test.js": "68aed16e6593b6990b5388e50d6333c45438d69e0764499b7ac7010970e83fca",
+  "test/mysql-tls.test.js": "547a5b4ebb64e5d0ce4718f887a4104d124d4e2733f7b836439c586c7da5e3a4",
+  "test/onboarding-location.test.js": "729bba73c07daac14e89da50e0813466f0fb88ea55dcb79a7e1194e91b9b9da1",
+  "test/profile-section-ownership.test.js": "d5116369fc937ec6fde8e33e6c0b0bdf0d8f43d42adbed1da192f4232c61f857",
+  "test/registration-location.test.js": "4ff94b163cf3d007dd3075bd9cc648eeece6c74660c3d3de974839d7a0464684",
+  "test/verification-repair-independent.test.js": "06c79dd217b75f3e6ee3a1920dd7433458289a8facb890c59f41b762e600bdbb"
+}
