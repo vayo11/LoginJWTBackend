@@ -1,3 +1,13 @@
+const phase1 = require('../services/phase1AssignmentRuntime');
+phase1.assertConfigured(); // Fail before importing application config if the reviewed runtime was not installed.
+const {createTherapyAssignmentReader}=require('../services/therapyAssignmentReader');
+const {subscriptionValidity,requestDay}=require('../services/subscriptionValidity');
+const { initializeTherapy } = require('../services/onboardingGateway');
+const { pendingTherapyOutcomeV2 } = require('../utils/therapyOutcome');
+const { initializationAttemptId } = require('../lib/onboardingRequest.cjs');
+const { effectiveOnboardingCompleted, storedOnboardingOutcomeV2 } = require('../utils/profileOnboardingState');
+const { RISK_FIELDS, PROVENANCE_KEY, extractRiskPatch, mergeRiskDetails, parseStoredDetails } = require('../lib/clinicalRiskFields.cjs');
+const { limaDate, ageFields, registrationAge } = require('../utils/age');
 const jwt = require('jsonwebtoken');
 const sessionVersion = require('../services/sessionVersion');
 const bcrypt = require('bcryptjs');
@@ -65,14 +75,14 @@ async function updateUserMetadata(userId, metadata, conn) {
 }
 
 // Helper para obtener suscripcion activa/trial
-async function getUserSubscription(userId, conn) {
+async function getUserSubscription(userId, conn, asOf=limaDate()) {
   const [rows] = await conn.execute(`
-    SELECT s.*, sp.nombre as plan_name 
+    SELECT s.*, DATE_FORMAT(s.fecha_inicio,'%Y-%m-%d') AS start_date, DATE_FORMAT(s.fecha_fin,'%Y-%m-%d') AS end_date, sp.nombre as plan_name 
     FROM subscriptions s 
     LEFT JOIN subscription_plans sp ON s.plan_id = sp.id 
     WHERE s.user_id = ? AND s.estado IN ('trial', 'activa') 
-    ORDER BY s.created_at DESC LIMIT 1
-  `, [userId]);
+    ORDER BY CASE WHEN s.fecha_inicio<=? AND s.fecha_fin>=? THEN 0 ELSE 1 END, s.created_at DESC LIMIT 1
+  `, [userId,asOf,asOf]);
   return rows.length > 0 ? rows[0] : null;
 }
 
@@ -150,6 +160,7 @@ async function invalidateUserCodes(userId, type, conn) {
 exports.login = async (req, res) => {
   let conn, reusable = true;
   try {
+    const asOf=requestDay(req);
     const { password } = req.body || {};
     const email = emailVerification.normalizeEmail(req.body?.email);
     if (!email || typeof password !== 'string' || !password) return invalidCredentials(res);
@@ -178,22 +189,20 @@ exports.login = async (req, res) => {
     const sv = await sessionVersion.readLocked(conn, user.id);
     const userMeta = parseJSONField(user.metadata) || {};
 
-    const subscription = await getUserSubscription(user.id, conn);
-    const now = new Date();
+    const subscription = await getUserSubscription(user.id, conn, asOf);
+
     let subscriptionStatus = 'none';
     let trialEndDate = null;
     let subscriptionExpiresAt = null;
     let planName = 'free';
 
-    if (subscription) {
-      planName = subscription.plan_name || 'free';
-      subscriptionExpiresAt = subscription.fecha_fin;
-      if (subscription.estado === 'trial' && new Date(subscription.fecha_fin) > now) {
-        subscriptionStatus = 'trial';
-        trialEndDate = subscription.fecha_fin;
-      } else if (['active', 'activa'].includes(subscription.estado) && new Date(subscription.fecha_fin) > now) {
-        subscriptionStatus = 'active';
-      }
+    const validity=subscriptionValidity({state:subscription?.estado,start:subscription?.start_date,end:subscription?.end_date},asOf);
+    const validityFields={validityContractVersion:2,startsOn:validity.startDate,expiresOn:validity.endDate,expiresAt:validity.expiresAt,validityAsOf:asOf};
+    if(subscription){
+      planName=subscription.plan_name||'free';
+      subscriptionExpiresAt=validity.expiresAt;
+      if(validity.active&&subscription.estado==='trial'){subscriptionStatus='trial';trialEndDate=validity.expiresAt;}
+      else if(validity.active&&subscription.estado==='activa')subscriptionStatus='active';
     }
 
     const userRole = user.user_type;
@@ -222,9 +231,9 @@ exports.login = async (req, res) => {
 
     const token = jwt.sign({
       sv, id: user.id, email: user.email, name: user.name, role: userRole, user_type: userRole,
-      plan: planName, subscription_status: subscriptionStatus,
-      subscription_expires_at: subscriptionExpiresAt ? subscriptionExpiresAt.toISOString() : null,
-      trial_end_date: trialEndDate ? trialEndDate.toISOString() : null,
+      ...validityFields, plan: planName, subscription_status: subscriptionStatus,
+      subscription_expires_at: subscriptionExpiresAt,
+      trial_end_date: trialEndDate,
       assigned_therapist_id: assignedTherapistId,
       therapist_name: therapistName, therapist_specialty: therapistSpecialty, assignment_id: assignmentId,
       registration_completed: registrationCompleted,
@@ -235,7 +244,7 @@ exports.login = async (req, res) => {
       id: user.id, name: user.name, email: user.email, role: userRole, user_type: userRole,
       profile_pic: user.profile_pic, status: user.status, is_verified: user.is_verified,
       registration_completed: registrationCompleted, plan: planName,
-      subscription_status: subscriptionStatus, trial_end_date: trialEndDate ? trialEndDate.toISOString() : null,
+      ...validityFields, subscription_status: subscriptionStatus, trial_end_date: trialEndDate,
       assigned_therapist_id: assignedTherapistId, therapist_name: therapistName,
       therapist_specialty: therapistSpecialty, assignmentId: assignmentId,
     };
@@ -264,12 +273,13 @@ exports.login = async (req, res) => {
 // CHILDREN - EXPONE TODOS LOS CAMPOS RICOS
 // ============================================================
 exports.children = async (req, res) => {
+  const ageAsOf = limaDate();
   const parentId = req.user.id;
   try {
     console.log('Solicitando ninos para parentId:', parentId);
 
     const [children] = await pool.query(`
-      SELECT cp.*, nd.nombre as nivel_nombre, nd.descripcion as nivel_descripcion
+      SELECT cp.*, DATE_FORMAT(cp.fecha_nacimiento, '%Y-%m-%d') AS birth_date_iso, nd.nombre as nivel_nombre, nd.descripcion as nivel_descripcion
       FROM client_profiles cp
       LEFT JOIN niveles_desarrollo nd ON cp.nivel_desarrollo_id = nd.id
       WHERE cp.user_id = ?
@@ -277,7 +287,8 @@ exports.children = async (req, res) => {
 
     console.log('Ninos encontrados:', children.length);
 
-    const parsedChildren = children.map(child => {
+    const readTherapyAssignment = createTherapyAssignmentReader(pool);
+    const parsedChildren = await Promise.all(children.map(async child => {
       const parseSafeJSON = (field, defaultValue = {}) => {
         if (!field) return defaultValue;
         try { return typeof field === 'string' ? JSON.parse(field) : field; }
@@ -299,7 +310,7 @@ exports.children = async (req, res) => {
         id: child.id,
         client_id: child.id,
         nombre: child.nombre_nino,
-        age: child.edad_cronologica_meses,
+        ...ageFields(child.birth_date_iso, ageAsOf),
         nivel: child.nivel_desarrollo_id,
         nivel_nombre: child.nivel_nombre,
         profile_pic: child.profile_pic || null,
@@ -345,6 +356,7 @@ exports.children = async (req, res) => {
 
         // ⭐ DETALLES/CONTEXTO
         detalles: detalles,
+        therapy_assignment: await readTherapyAssignment(child.detalles, child.id),
         comportamientos_desafiantes: detalles.challenging_behaviors || detalles.comportamientos || [],
         dispositivos_apoyo: detalles.support_devices,
         nivel_autonomia: detalles.autonomy_level,
@@ -415,10 +427,10 @@ exports.children = async (req, res) => {
         tiene_detalles_completos: !!detalles.sexo,
         areas_trabajo: areasTrabajo,
         areas_trabajo_count: areasTrabajo.length,
-        onboarding_completado: child.onboarding_completado === 1,
+        onboarding_completado: effectiveOnboardingCompleted(detalles, child.onboarding_completado),
         progreso_onboarding: child.progreso_onboarding
       };
-    });
+    }));
 
     res.json({
       success: true,
@@ -468,6 +480,7 @@ exports.forgotPassword = async (req, res) => {
 };
 
 exports.google = async (req, res) => {
+  const ageAsOf = limaDate();
   const conn = await pool.getConnection();
   await conn.beginTransaction();
   try {
@@ -500,7 +513,7 @@ exports.google = async (req, res) => {
       const termsAccepted = !pendingActions.includes('accept_terms');
 
       const [clients] = await conn.execute(
-        'SELECT id, nombre_nino, edad_cronologica_meses, nivel_desarrollo_id FROM client_profiles WHERE user_id = ?',
+        "SELECT id, nombre_nino, DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS birth_date_iso, nivel_desarrollo_id FROM client_profiles WHERE user_id = ?",
         [existingUser.id]
       );
 
@@ -545,7 +558,7 @@ exports.google = async (req, res) => {
         clients: clients.map(c => ({
           id: c.id,
           name: c.nombre_nino,
-          age: c.edad_cronologica_meses,
+          ...ageFields(c.birth_date_iso, ageAsOf),
           nivel: c.nivel_desarrollo_id,
           profile_pic: null
         })),
@@ -630,6 +643,7 @@ exports.google = async (req, res) => {
 };
 
 exports.facebook = async (req, res) => {
+  const ageAsOf = limaDate();
   const conn = await pool.getConnection();
   await conn.beginTransaction();
   try {
@@ -670,7 +684,7 @@ exports.facebook = async (req, res) => {
       const termsAccepted = !pendingActions.includes('accept_terms');
 
       const [clients] = await conn.execute(
-        'SELECT id, nombre_nino, edad_cronologica_meses, nivel_desarrollo_id FROM client_profiles WHERE user_id = ?',
+        "SELECT id, nombre_nino, DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d') AS birth_date_iso, nivel_desarrollo_id FROM client_profiles WHERE user_id = ?",
         [existingUser.id]
       );
 
@@ -715,7 +729,7 @@ exports.facebook = async (req, res) => {
         clients: clients.map(c => ({
           id: c.id,
           name: c.nombre_nino,
-          age: c.edad_cronologica_meses,
+          ...ageFields(c.birth_date_iso, ageAsOf),
           nivel: c.nivel_desarrollo_id,
           profile_pic: null
         })),
@@ -988,6 +1002,12 @@ exports.getProfileLocation = async (req, res) => {
 };
 
 exports.createQuickProfile = async (req, res) => {
+  const ageAsOf = requestDay(req);
+  const onboardingV2Enabled = String(process.env.ROUTINE_ONBOARDING_V2_ENABLED || 'false').trim().toLowerCase() === 'true';
+  let useV2Response = onboardingV2Enabled;
+  let profileCommitted = false;
+  let savedClientId = null;
+  let lastOnboardingOutcome = null;
   let conn;
   let discardConnection = false;
   try {
@@ -997,12 +1017,17 @@ exports.createQuickProfile = async (req, res) => {
     // Location is required by the new web page, but optional for older clients.
     // Canonicalize before opening a transaction or touching parent/child data.
     const body = req.body || {};
+    const riskPatch = extractRiskPatch(body.detalles);
+    const checkedAge = registrationAge(body, ageAsOf);
+    if (checkedAge.error) return res.status(400).json({ success: false, code: checkedAge.error, message: checkedAge.message, field: 'fechaNacimiento' });
+    const edadCronologicaMeses = checkedAge.months;
     const profileLocation = Object.prototype.hasOwnProperty.call(body, 'location')
       ? getLocationCatalog().canonicalizeLocation(body.location)
       : null;
 
     conn = await pool.getConnection();
-    await conn.beginTransaction();
+    await phase1.begin(conn);
+    const phase1Context = await phase1.capture(conn, {parentId:req.user.id, source:'login_quick_profile', claims:req.user, allowNewChild:true});
 
     if (profileLocation) {
       // Check the database role, not optional/stale JWT role claims, and hold
@@ -1018,7 +1043,7 @@ exports.createQuickProfile = async (req, res) => {
 
     const {
       nombre, apellidoPaterno, telefono, parentesco,
-      nombrePaciente, fechaNacimiento, edad, sexo,
+      nombrePaciente, fechaNacimiento, sexo,
       diagnostico, diagnosticoPrincipal, diagnosticoSecundario,
       nivelCondicion, nivelCondicionTexto, edadDiagnostico,
       sesionesPorSemana,
@@ -1050,12 +1075,34 @@ exports.createQuickProfile = async (req, res) => {
 
     // 2. Crear/actualizar client_profile
     const [existingClients] = await conn.execute(
-      'SELECT id FROM client_profiles WHERE user_id = ? LIMIT 1',
+      'SELECT id, detalles, onboarding_completado, progreso_onboarding FROM client_profiles WHERE user_id = ? LIMIT 1 FOR UPDATE',
       [req.user.id]
     );
 
     const codigo = `PAC-${Date.now()}`;
+    let previousDetails = {};
+    let preserveExistingOnboarding = false;
+    if (existingClients.length > 0) {
+      previousDetails = parseStoredDetails(existingClients[0].detalles);
+      // Preserve both native assignments and ambiguous legacy markers verbatim.
+      // A historical completion boolean alone is not proof of an assignment.
+      preserveExistingOnboarding = ['therapy_assignment_v2', 'therapy_id', 'therapy_identity']
+        .some(key => Object.prototype.hasOwnProperty.call(previousDetails, key)) || previousDetails.onboarding_v2?.state === 'complete';
+    }
+    const initialOnboarding = onboardingV2Enabled && !preserveExistingOnboarding && !Object.prototype.hasOwnProperty.call(previousDetails, 'onboarding_v2')
+      ? { onboarding_v2: { state:'pending_assignment', reason:'ONBOARDING_NOT_STARTED', next_action:'retry_initialization',
+        profile_saved:true, onboarding_completed:false, started_at:new Date().toISOString(),
+        initialization_attempt_id:initializationAttemptId({parentUserId:Number(req.user.id),date:ageAsOf}) } } : {};
+    const hasStoredNativeState = ['therapy_assignment_v2','onboarding_v2'].some(key => Object.prototype.hasOwnProperty.call(previousDetails,key));
+    useV2Response = onboardingV2Enabled || hasStoredNativeState;
+    const initialOnboardingCompleted = hasStoredNativeState
+      ? existingClients[0].onboarding_completado : (onboardingV2Enabled ? (preserveExistingOnboarding ? existingClients[0].onboarding_completado : 0) : 1);
+    const initialOnboardingProgress = hasStoredNativeState || (onboardingV2Enabled && preserveExistingOnboarding)
+      ? existingClients[0].progreso_onboarding : 50;
+    const riskDetails = mergeRiskDetails(previousDetails, riskPatch, { source: 'parent_report', actorId: req.user.id });
     const detallesMerged = JSON.stringify({
+      ...riskDetails,
+      ...initialOnboarding,
       sexo,
       telefono,
       parentesco,
@@ -1077,10 +1124,10 @@ exports.createQuickProfile = async (req, res) => {
              tutor_nombre = ?, tutor_telefono = ?, tutor_parentesco = ?,
              avatar_emoji = ?, avatar_name = ?, avatar_category = ?,
              detalles = ?, comunicacion = ?, motor = ?, sensorial = ?, 
-             social = ?, objetivos = ?, onboarding_completado = 1, progreso_onboarding = 50
+             social = ?, objetivos = ?, onboarding_completado = ?, progreso_onboarding = ?
          WHERE id = ?`,
         [
-          nombrePaciente, edad, fechaNacimiento,
+          nombrePaciente, edadCronologicaMeses, fechaNacimiento,
           diagnosticoPrincipal, diagnosticoSecundario, nivelCondicion,
           fullName, telefono, parentesco,
           avatar_emoji || null, avatar_name || null, avatar_category || null,
@@ -1090,6 +1137,7 @@ exports.createQuickProfile = async (req, res) => {
           JSON.stringify(sensorial || {}),
           JSON.stringify(social || {}),
           JSON.stringify(objetivos || {}),
+          initialOnboardingCompleted, initialOnboardingProgress,
           clientId
         ]
       );
@@ -1104,7 +1152,7 @@ exports.createQuickProfile = async (req, res) => {
           onboarding_completado, progreso_onboarding)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          req.user.id, codigo, nombrePaciente, edad, fechaNacimiento,
+          req.user.id, codigo, nombrePaciente, edadCronologicaMeses, fechaNacimiento,
           diagnosticoPrincipal, diagnosticoSecundario, nivelCondicion,
           fullName, telefono, parentesco,
           avatar_emoji || null, avatar_name || null, avatar_category || null,
@@ -1114,12 +1162,17 @@ exports.createQuickProfile = async (req, res) => {
           JSON.stringify(sensorial || {}),
           JSON.stringify(social || {}),
           JSON.stringify(objetivos || {}),
-          1, 50
+          initialOnboardingCompleted, initialOnboardingProgress
         ]
       );
       clientId = clientResult.insertId;
     }
 
+    savedClientId = clientId;
+    await phase1.bindProfileChild(conn, phase1Context, {childId:clientId,created:existingClients.length===0});
+
+    const phase1PriorBusiness = await phase1.profileSubscriptionState(conn, phase1Context, {asOf:ageAsOf});
+    if (phase1PriorBusiness.allowNativeGrant) {
     // 3. Suscripción + terapeuta
     const now = new Date();
     const endDate = new Date(now);
@@ -1169,8 +1222,10 @@ exports.createQuickProfile = async (req, res) => {
       );
     }
 
+    } // Preserve any committed paid, cancelled or expired business state.
+    const phase1Business = await phase1.profileSubscriptionState(conn, phase1Context, {asOf:ageAsOf});
     // 3b. Asignar terapeuta
-    let assignedTherapistId = null;
+    let assignedTherapistId = phase1Context.currentTherapistId;
     let assignmentDetails = null;
     const childCondition = diagnosticoPrincipal || null;
 
@@ -1192,7 +1247,7 @@ exports.createQuickProfile = async (req, res) => {
       }
     });
 
-    if (withCapacity.length > 0) {
+    if (phase1Business.mayAssign && withCapacity.length > 0) {
       const scored = withCapacity.map(t => {
         let score = 0;
         try {
@@ -1249,32 +1304,30 @@ exports.createQuickProfile = async (req, res) => {
         childCondition: childCondition || 'Sin condición registrada'
       };
 
-      // ✅ Solo si la columna existe
-      try {
-        await conn.execute(
-          'UPDATE client_profiles SET assigned_therapist_id = ? WHERE id = ?',
-          [assignedTherapistId, clientId]
-        );
-      } catch (colErr) {
-        console.warn('⚠️ Columna assigned_therapist_id no existe en client_profiles:', colErr.message);
-      }
-
-      const metaUpdate = { assigned_therapist_id: assignedTherapistId };
-      await conn.execute(
-        'UPDATE users SET metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?',
-        [JSON.stringify(metaUpdate), req.user.id]
-      );
+      // Assignment/epoch/audit errors reach the outer rollback; never swallow them.
+      await phase1.assign(conn, phase1Context, {therapistId:assignedTherapistId});
     }
 
-    await conn.commit();
+    await phase1.ensureEpoch(conn, phase1Context);
+    const persistedSubscription=phase1Business.subscription;
+    const validity=subscriptionValidity({state:persistedSubscription?.estado,start:persistedSubscription?.start_date,end:persistedSubscription?.end_date},ageAsOf);
+    const validityFields={validityContractVersion:2,startsOn:validity.startDate,expiresOn:validity.endDate,expiresAt:validity.expiresAt,validityAsOf:ageAsOf};
+    const subscriptionStatus=validity.active?'active':'none';
+    await phase1.commit(conn);
+    profileCommitted = true;
 
-    // 4. Llamar a IA
-    let terapiaData;
-    try {
-      const iaResponse = await axios.post('https://api3ia.autismoamigo.com/api/asignar-terapia-minima', {
-        client_id: clientId,
-        minimal_data: {
-          age: parseInt(edad),
+    // Profile is already committed. Only an explicitly enabled server credential
+    // may initialize therapy; unavailable/abstention remains pending, never ABA.
+    const terapiaData = !onboardingV2Enabled && hasStoredNativeState
+      ? storedOnboardingOutcomeV2(previousDetails, {clientId,parentUserId:req.user.id,date:ageAsOf})
+      : await initializeTherapy({
+      clientId, parentUserId: req.user.id, date: ageAsOf,
+      ...(onboardingV2Enabled ? {} : { minimalData: {
+          fecha_nacimiento: fechaNacimiento,
+          age_years: checkedAge.fields.age_years,
+          age_unit: 'years',
+          age_contract_version: 2,
+          age_as_of: ageAsOf,
           nivel: nivelCondicion,
           nivel_texto: nivelCondicionTexto,
           condicion_id: parseInt(diagnostico || 1),
@@ -1290,13 +1343,10 @@ exports.createQuickProfile = async (req, res) => {
           objetivo_otro: objetivos?.main_goal_otro,
           desafios_actuales: detalles?.desafios_actuales,
           rutina_actual: detalles?.rutina_actual
-        }
-      }, { timeout: 8000 });
-      terapiaData = iaResponse.data;
-    } catch (iaError) {
-      console.warn('IA no disponible, usando fallback:', iaError.message);
-      terapiaData = { terapia: { id: 1, nombre: 'Terapia ABA Inicial' }, actividades: [], nivel_personalizacion: 'fallback' };
-    }
+        } })
+    }, { get: typeof axios.get === 'function' ? axios.get.bind(axios) : undefined,
+      post: typeof axios.post === 'function' ? axios.post.bind(axios) : undefined });
+    lastOnboardingOutcome = terapiaData;
 
     // 5. Token y respuesta
     const newToken = jwt.sign({
@@ -1305,36 +1355,43 @@ exports.createQuickProfile = async (req, res) => {
       email: req.user.email,
       roles: ['parent'],
       registration_completed: 1,
+      ...(useV2Response ? { profile_saved: true, onboarding_contract_version: 2,
+        onboarding_state: terapiaData.onboarding_state, onboarding_completed: terapiaData.onboarding_completed === true } : {}),
       clientId: clientId,
       ia_enabled: true,
-      subscription_status: 'active',
-      plan: 'therapist',
-      subscription_start: now.toISOString(),
-      subscription_end: endDate.toISOString(),
+      ...validityFields, subscription_status: subscriptionStatus,
+      plan: phase1Business.subscription?.planCode || null,
+      subscription_start: validity.startDate,
+      subscription_end: validity.expiresAt,
       assigned_therapist_id: assignedTherapistId,
       therapist_name: assignmentDetails?.name || null,
       created_at: new Date().toISOString()
     }, process.env.JWT_SECRET, { expiresIn: '24h' });
 
+    // Saving profile data is not onboarding success. Only the writer's durable
+    // receipt may expose complete; no follow-up completion UPDATE is performed.
+    if (useV2Response && !terapiaData.onboarding_completed) res.status(202);
     res.json({
-      success: true,
-      message: "¡Perfil creado! Tu terapia IA está lista y tienes 30 días de plan Therapist.",
+      success: useV2Response ? terapiaData.onboarding_completed === true : true,
+      ...(useV2Response ? terapiaData : {}),
+      message: terapiaData.message,
+      therapy_status: terapiaData.therapy_status,
       clientId,
       token: newToken,
       subscription: {
-        plan: 'therapist',
-        status: 'active',
-        billing_cycle: 'monthly',
-        start_date: now.toISOString(),
-        end_date: endDate.toISOString(),
-        days_remaining: 30
+        plan: phase1Business.subscription?.planCode || null,
+        ...validityFields, status: subscriptionStatus,
+        billing_cycle: ({mensual:'monthly',anual:'yearly'})[phase1Business.subscription?.billing_cycle] || phase1Business.subscription?.billing_cycle || null,
+        start_date: validity.startDate,
+        end_date: validity.endDate,
+        days_remaining: validity.remainingDays
       },
       therapist: assignmentDetails || null,
-      terapia: terapiaData.terapia,
+      terapia: useV2Response ? null : terapiaData.terapia,
       actividades_hoy: terapiaData.actividades || [],
-      confianza: terapiaData.confianza || 0.75,
+      confianza: terapiaData.confianza,
       profile_completion: 50,
-      nivel_personalizacion: terapiaData.nivel_personalizacion || 'base',
+      nivel_personalizacion: terapiaData.nivel_personalizacion,
       pending_sections: [
         { id: 'familia', label: 'Dinámica familiar', time: '3 min', impact: 'medio' },
         { id: 'areas_trabajo', label: 'Áreas de trabajo detalladas', time: '5 min', impact: 'alto' },
@@ -1343,12 +1400,26 @@ exports.createQuickProfile = async (req, res) => {
     });
 
   } catch (error) {
+    if (error.code === 'PHASE1_OUTCOME_UNCERTAIN') return res.status(503).json({success:false,code:error.code,message:'No se pudo confirmar el guardado. Consulta el estado antes de reintentar.'});
+    if (useV2Response && profileCommitted) {
+      // The profile commit cannot be undone by an upstream or token error.
+      // Do not invite a duplicate registration or claim that its save failed.
+      return res.status(202).json({
+        ...pendingTherapyOutcomeV2({state:'needs_reconciliation',reason:'PROFILE_SAVED_ONBOARDING_UNCONFIRMED',
+          next_action:'reconcile_same_operation',clientId:savedClientId,parentUserId:req.user.id,date:ageAsOf,
+          operationId:lastOnboardingOutcome?.operation_id || null,catalogRevision:lastOnboardingOutcome?.catalog_revision || null}),
+        clientId:savedClientId
+      });
+    }
     if (conn) {
-      try { await conn.rollback(); }
+      try { await phase1.rollback(conn); }
       catch {
         discardConnection = true;
         console.error('Error quick-profile: PROFILE_ROLLBACK_FAILED');
       }
+    }
+    if (['INVALID_RISK_FIELDS', 'INVALID_STORED_DETAILS', 'INVALID_STORED_PROVENANCE'].includes(error.code)) {
+      return res.status(error.status).json({ success: false, message: error.message, code: error.code });
     }
     if (error instanceof LocationError) {
       return res.status(error.status).json({ success: false, message: error.message, code: error.code, field: error.field });
@@ -1363,7 +1434,7 @@ exports.createQuickProfile = async (req, res) => {
         // Never return a possibly open transaction to the shared pool.
         try { conn.destroy(); }
         catch { console.error('Error quick-profile: PROFILE_CONNECTION_DISCARD_FAILED'); }
-      } else conn.release();
+      } else phase1.release(conn);
     }
   }
 };
@@ -1387,6 +1458,17 @@ exports.updateProfileSection = async (req, res) => {
     return res.status(400).json({ success: false, message: 'Datos de perfil inválidos.' });
   }
   const client_id = Number(requestedClientId);
+  let riskPatch;
+  try {
+    const protectedDetails = ['therapy_assignment_v2', 'therapy_id', 'therapy_identity', 'onboarding_v2', 'routine_v2', PROVENANCE_KEY];
+    if (protectedDetails.some(key => Object.prototype.hasOwnProperty.call(data, key)) ||
+        (section !== 'clinico' && RISK_FIELDS.some(key => Object.prototype.hasOwnProperty.call(data, key)))) {
+      return res.status(400).json({ success: false, code: 'PROTECTED_PROFILE_FIELDS', message: 'Estos campos no se pueden modificar desde esta sección.' });
+    }
+    riskPatch = section === 'clinico' ? extractRiskPatch(data) : {};
+  } catch (error) {
+    return res.status(error.status || 400).json({ success: false, code: error.code || 'INVALID_RISK_FIELDS', message: error.message });
+  }
 
   let conn;
   let transactionStarted = false;
@@ -1494,6 +1576,12 @@ exports.updateProfileSection = async (req, res) => {
     const sectionConfig = sectionMap[section];
 
     if (section === 'clinico') {
+      // Only explicitly answered child risk fields, without overwriting other detalles.
+      if (Object.keys(riskPatch).length) {
+        const [riskRows] = await conn.execute('SELECT detalles FROM client_profiles WHERE id = ?', [client_id]);
+        const riskDetails = mergeRiskDetails(parseStoredDetails(riskRows[0]?.detalles), riskPatch, { source: 'parent_report', actorId: userId });
+        await conn.execute('UPDATE client_profiles SET detalles = ? WHERE id = ?', [JSON.stringify(riskDetails), client_id]);
+      }
       // Motor grueso → campo motor JSON
       if (data.desarrollo_motor !== undefined) {
         const [motorRows] = await conn.execute('SELECT motor FROM client_profiles WHERE id = ?', [client_id]);
@@ -1580,28 +1668,17 @@ exports.updateProfileSection = async (req, res) => {
 
     console.log('✅ UPDATE resultado para seccion:', section);
 
-    // Recalculate only after an authorized save commits, without holding a
-    // database row lock across the external service call.
-    let recalculo = null;
-    if (['comunicacion', 'objetivos', 'clinico', 'entorno'].includes(section)) {
-      try {
-        const recalcResponse = await axios.post(
-          'https://api3ia.autismoamigo.com/api/recalcular-terapia',
-          { client_id, section_updated: section },
-          { timeout: 10000 }
-        );
-        recalculo = recalcResponse.data;
-      } catch (e) {
-        console.warn('Recalculo IA fallo:', e.message);
-      }
-    }
+    // Legacy forced regeneration is closed by IA. Saving a profile section is
+    // successful, but never claims a new routine or redirects this to onboarding.
+    const recalculo = null;
 
     res.json({
       success: true,
       section,
       profile_completion: progress,
-      recalculo: recalculo ? true : false,
-      message: 'Seccion guardada correctamente.'
+      recalculo: false,
+      therapy_status: 'pending_review',
+      message: 'Seccion guardada correctamente. La adaptación de la rutina está pendiente de revisión.'
     });
   } catch (error) {
     if (conn && transactionStarted) {
@@ -1610,6 +1687,9 @@ exports.updateProfileSection = async (req, res) => {
         discardConnection = true;
         console.error('Error updateProfileSection: PROFILE_ROLLBACK_FAILED');
       }
+    }
+    if (['INVALID_RISK_FIELDS', 'INVALID_STORED_DETAILS', 'INVALID_STORED_PROVENANCE'].includes(error.code)) {
+      return res.status(error.status).json({ success: false, message: error.message, code: error.code });
     }
     // Database errors can include child data and bound SQL values.
     console.error('Error updateProfileSection: PROFILE_SAVE_FAILED');
@@ -1801,6 +1881,7 @@ exports.registerWithVerification = async (req, res) => {
 exports.verifyEmail = async (req, res) => {
   let conn, reusable = true;
   try {
+    const asOf=requestDay(req);
     const { code, newPassword } = req.body || {};
     const email = emailVerification.normalizeEmail(req.body?.email);
     if (!email || typeof code !== 'string' || !/^\d{6}$/.test(code)) return res.status(400).json({ success: false, message: 'Ingresa un correo y código válidos.' });
@@ -1822,22 +1903,26 @@ exports.verifyEmail = async (req, res) => {
     await conn.execute('UPDATE users SET metadata = JSON_MERGE_PATCH(COALESCE(metadata, "{}"), ?) WHERE id = ?', [JSON.stringify({ email_verified_at: new Date().toISOString(), pending_actions: ['accept_terms'] }), user.id]);
     const sv = await sessionVersion.incrementLocked(conn, user.id, observedVersion);
     user.password = password; user.status = 'active'; user.is_verified = 1;
-    const existingSubscription = await getUserSubscription(user.id, conn);
-    const trialEnd = existingSubscription ? new Date(existingSubscription.fecha_fin) : await createTrialSubscription(user.id, conn);
+    let existingSubscription = await getUserSubscription(user.id, conn, asOf);
+    if(!existingSubscription){await createTrialSubscription(user.id,conn);existingSubscription=await getUserSubscription(user.id,conn,asOf);}
+    const validity=subscriptionValidity({state:existingSubscription?.estado,start:existingSubscription?.start_date,end:existingSubscription?.end_date},asOf);
+    const subscriptionStatus=validity.active?(existingSubscription.estado==='trial'?'trial':'active'):'none';
+    const trialEnd=subscriptionStatus==='trial'?validity.expiresAt:null;
+    const validityFields={validityContractVersion:2,startsOn:validity.startDate,expiresOn:validity.endDate,expiresAt:validity.expiresAt,validityAsOf:asOf};
     const token = jwt.sign({
       sv, id: user.id,
       email: user.email,
       username: user.name || '',
       roles: ['parent'],
       registration_completed: false,
-      trial_end_date: trialEnd.toISOString(),
-      subscription_status: 'trial',
+      ...validityFields, trial_end_date: trialEnd,
+      subscription_status: subscriptionStatus,
       email_verified: true
     }, process.env.JWT_SECRET, { expiresIn: '1h' });
     await conn.commit();
     // Welcome delivery is noncritical and cannot roll back a verified account.
     Promise.resolve().then(() => sendWelcomeEmail(email, user.name)).catch(() => {});
-    return res.json({ success: true, message: 'Cuenta verificada exitosamente.', token, requiresProfile: true, pending_actions: ['accept_terms'], trial_end_date: trialEnd.toISOString(), subscription_status: 'trial' });
+    return res.json({ success: true, message: 'Cuenta verificada exitosamente.', token, requiresProfile: true, pending_actions: ['accept_terms'], ...validityFields, trial_end_date: trialEnd, subscription_status: subscriptionStatus });
   } catch (error) { reusable = await rollbackAuth(conn); return authError(res, error); }
   finally { if (conn && reusable !== false) conn.release(); }
 };
@@ -1940,3 +2025,4 @@ exports.sendUpgradeReminder = async (req, res) => {
     res.status(500).json({ success: false, message: 'Error del servidor' });
   }
 };
+

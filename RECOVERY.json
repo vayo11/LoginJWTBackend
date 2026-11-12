@@ -26,5 +26,14 @@
   ],
   "azure_changed": false,
   "production_connected_during_validation": false,
-  "tests_and_limits": "Ver README.md"
+  "tests_and_limits": "Ver README.md",
+  "latest_snapshot": {
+    "recovered_on_utc": "2026-11-12",
+    "source": "Azure deployed wwwroot, read-only",
+    "manifest": "docs/production-baseline-20261112/files.json",
+    "verification": "docs/production-baseline-20261112/verification.json",
+    "environment_examples": "Regenerated without real credentials; isolated resources required",
+    "application_started": false,
+    "production_changed": false
+  }
 }

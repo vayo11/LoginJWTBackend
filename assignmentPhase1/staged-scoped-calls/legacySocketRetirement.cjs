@@ -1,0 +1,12 @@
+'use strict';
+// Install only in coordinated rollout, BEFORE original io.on('connection').
+// This guards the default namespace; /child-epoch uses its separate protocol.
+function mountLegacySocketRetirement({io,auth,readMode,coordinatedReady=false,intervalMs=5000,timeoutMs=4000,setIntervalFn=setInterval,clearIntervalFn=clearInterval,setTimeoutFn=setTimeout,clearTimeoutFn=clearTimeout}={}){
+ if(coordinatedReady!==true||typeof io?.use!=='function'||typeof io?.on!=='function'||typeof auth?.verify!=='function'||typeof auth?.profile!=='function'||typeof readMode!=='function'||!Number.isInteger(intervalMs)||intervalMs<1000||intervalMs>5000||!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>5000)throw Error('LEGACY_SOCKET_RETIREMENT_NOT_READY');
+ async function bounded(work){let timer;try{return await Promise.race([work(),new Promise((_,reject)=>{timer=setTimeoutFn(()=>reject(Error('LEGACY_SOCKET_AUTH_UNAVAILABLE')),timeoutMs);timer?.unref?.();})]);}finally{clearTimeoutFn(timer);}}
+ async function allowed(identity){return bounded(async()=>{const profile=await auth.profile(identity);if(['admin','superadmin','center_admin'].includes(profile?.role)){if(!(profile.contacts instanceof Set)||profile.contacts.size)throw Error('LEGACY_ADMIN_CONTACTS_INVALID');return;}if(!['parent','therapist'].includes(profile?.role))throw Error('LEGACY_SOCKET_ROLE_INVALID');const mode=await readMode({claims:identity.claims,identity});if(mode?.mode!=='legacy'||String(mode.actorId)!==String(identity.id))throw Error('CHILD_CHAT_REQUIRED');});}
+ io.use(async(socket,next)=>{try{const identity=socket.data.identity||auth.verify(socket.handshake?.auth?.token);await allowed(identity);socket.data.legacyRetirementIdentity=identity;next();}catch{next(new Error('unauthorized'));}});
+ io.on('connection',socket=>{const identity=socket.data.legacyRetirementIdentity;let checking=false;const deny=()=>socket.disconnect(true);socket.use(async(_packet,next)=>{try{await allowed(identity);if(!socket.connected)throw Error();next();}catch{deny();next(new Error('CHILD_CHAT_REQUIRED'));}});const timer=setIntervalFn(async()=>{if(checking||!socket.connected)return;checking=true;try{await allowed(identity);}catch{deny();}finally{checking=false;}},intervalMs);timer?.unref?.();socket.on('disconnect',()=>{clearIntervalFn(timer);delete socket.data.legacyRetirementIdentity;});});
+ return {namespace:'/',intervalMs,timeoutMs};
+}
+module.exports={mountLegacySocketRetirement};

@@ -48,4 +48,40 @@ async function incrementLocked(conn, id, observed) {
   if (result.affectedRows !== 1) throw invalid();
   return next;
 }
-module.exports = { version, metadata, fromMetadata, fromClaims, userId, readLocked, incrementLocked };
+// Current-session adapter used by the coordinated phase1 writer host.
+// Signature verification remains with the existing authenticate middleware.
+function unauthorized() {
+  return Object.assign(new Error('INVALID_SESSION'), { code: 'INVALID_SESSION', status: 401 });
+}
+function accessClaims(claims) {
+  try {
+    const id = userId(claims?.id);
+    fromClaims(claims);
+    for (const key of ['purpose', 'token_use', 'token_type']) {
+      if (Object.hasOwn(claims, key) && claims[key] !== 'access') throw unauthorized();
+    }
+    for (const key of ['sub', 'userId']) {
+      if (Object.hasOwn(claims, key) && userId(claims[key]) !== id) throw unauthorized();
+    }
+    if (!Number.isFinite(claims.exp) || claims.exp <= Date.now() / 1000) throw unauthorized();
+    return id;
+  } catch { throw unauthorized(); }
+}
+async function readCurrent(conn, claims, { lock = false } = {}) {
+  const id = accessClaims(claims);
+  let rows;
+  try {
+    [rows] = await conn.execute('SELECT CAST(id AS CHAR) AS id, CAST(metadata AS CHAR) AS metadata FROM users WHERE id = ?' + (lock ? ' FOR UPDATE' : ''), [id]);
+  } catch (error) {
+    if (['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'PROTOCOL_CONNECTION_LOST', 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR', 'ER_CON_COUNT_ERROR', 'ER_SERVER_SHUTDOWN'].includes(error?.code)) {
+      throw Object.assign(new Error('SESSION_UNAVAILABLE'), { code: 'SESSION_UNAVAILABLE', status: 503 });
+    }
+    throw error;
+  }
+  try {
+    // Recheck identity, version and expiry after waiting for the parent row lock.
+    if (rows.length !== 1 || userId(rows[0].id) !== accessClaims(claims) || fromMetadata(rows[0].metadata) !== fromClaims(claims)) throw unauthorized();
+    return rows[0];
+  } catch { throw unauthorized(); }
+}
+module.exports = { version, metadata, fromMetadata, fromClaims, userId, readLocked, incrementLocked, accessClaims, readCurrent };

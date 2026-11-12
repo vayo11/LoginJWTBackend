@@ -1,0 +1,18 @@
+{
+  "nodeVersion": "v24.17.0",
+  "syntaxPassed": true,
+  "jsonFailures": [],
+  "highConfidenceSecretPatterns": [],
+  "missingStaticRelativeReferences": [
+    {
+      "file": "assignmentPhase1\\backend\\adminAssignmentDirectory.js",
+      "reference": "../config/database"
+    },
+    {
+      "file": "assignmentPhase1\\backend\\adminAssignmentDirectory.js",
+      "reference": "../middleware/therapistRegistrationAdmin"
+    }
+  ],
+  "appStarted": false,
+  "externalConnections": false
+}

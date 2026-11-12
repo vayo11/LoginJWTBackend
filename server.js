@@ -50,6 +50,9 @@ app.use(cors({
 
 app.get('/health', (req, res) => res.set('Cache-Control', 'no-store').json({ ok: true, service: 'login', release: '20261009-integracion-03' }));
 
+// PHASE1 PREPARATION: install before controller require.
+require('./assignmentPhase1/staged-phase1-host/preloader.cjs').configureHost({appRoot:__dirname,appKind:'login'});
+require('./assignmentPhase1/staged-phase1-host/runtimeEntry.cjs').installWriters({runtime:require('./services/phase1AssignmentRuntime'),sessionVersion:require('./services/sessionVersion')});
 // Rutas
 app.use('/api/auth', require('./routes/auth.routes'));
 
@@ -65,6 +68,6 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
+require('./assignmentPhase1/staged-phase1-host/runtimeEntry.cjs').verifyGlobal({pool}).then(()=>app.listen(PORT, () => {
   console.log(`Servidor corriendo en http://localhost:${PORT}`);
-});
+})).catch(()=>{process.exitCode=1;});

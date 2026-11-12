@@ -1,0 +1,494 @@
+{
+  "source": "Azure deployed wwwroot, read-only 2026-11-12",
+  "app": "LoginJWTBackend",
+  "files": [
+    {
+      "path": ".deployment",
+      "sha256": "45c2532c19c8daf10f60b2201367121c9571ee761309ac1c808f453ca6fa3e8d"
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "5cdafd449fc41dc68f0499cdfba38f3133203dbb147fda83ff07f747476c1992"
+    },
+    {
+      "path": "package.json",
+      "sha256": "d694a009475e4fe1fa08d3e3e863914fd71bdeea17da2a10bf443b93c8bb5e25"
+    },
+    {
+      "path": "server.js",
+      "sha256": "99d91de74d21008985287debff3ac5bd95840b837906e11b676d9ec0675c755a"
+    },
+    {
+      "path": "config/db.js",
+      "sha256": "605f252963faf7f2435404aea0969e756b20481dc99658b3b725b1a8a1cc7368"
+    },
+    {
+      "path": "config/jwt.js",
+      "sha256": "e9afaab54f2f02cdcbcd0b1bdb8edc41176e44c674f1227f503b3d73b352a3ff"
+    },
+    {
+      "path": "config/redis.js",
+      "sha256": "db42038f36c6ae82aaf8dff3f739eef0830b26404d7cd9eb27f028766532960c"
+    },
+    {
+      "path": "controllers/auth.controller.js",
+      "sha256": "681a5bdb589931772e20207d2f05a1a4d6536c086b1a84e66776b5de9efc2862"
+    },
+    {
+      "path": "controllers/location.controller.js",
+      "sha256": "e1a421a6de511ae2c2a4af5a2400a7a4ca425042019e9dca74ca06fb11196900"
+    },
+    {
+      "path": "data/location-catalog.json",
+      "sha256": "c5c751baf43aad6ee4123cccc51d996f6f24e3ef59e9206d1d28832a2f6998fa"
+    },
+    {
+      "path": "data/LOCATION-NOTICE.md",
+      "sha256": "f5932c70c1eb7e5913a7ea1c274a487df1bd741b6d4d04133a167f27b2d7e6f8"
+    },
+    {
+      "path": "docs/automatic-verification-resume.md",
+      "sha256": "5ac1fe6e8ca7393c8057176dc9f93e3ec30ead863e727c8e97abe1b33b8eb79b"
+    },
+    {
+      "path": "docs/location-redis-azure.md",
+      "sha256": "c0ae324b8adfec4488a971e4632507ac882cc74e6d00dfe3837df87efe8d0ea5"
+    },
+    {
+      "path": "docs/parent-registration-location.md",
+      "sha256": "15ed9b39b532faf4dee330f09f104fcc9bc925fca6fc122349a57b65fd473355"
+    },
+    {
+      "path": "docs/profile-section-ownership.md",
+      "sha256": "b53821614c58bf26cb0e25e9fe0a212be25bcb95eb65328d7ef176ba1f195fc5"
+    },
+    {
+      "path": "docs/verification-repair-rollout.md",
+      "sha256": "514a532bfd4bfebf82579d9790960c1f52c5cd5ee2eb4eda7b8afc0c17c0e010"
+    },
+    {
+      "path": "lib/clinicalRiskFields.cjs",
+      "sha256": "8d7ddcaf3f05d6d37bd0a7fb247433fb9d7c8582fc998a35b5e56465f7a28b7a"
+    },
+    {
+      "path": "lib/onboardingRequest.cjs",
+      "sha256": "94836538e7926bf5eb6454a87f9d04c92e7afccb84591298c901f8bc7b1dc372"
+    },
+    {
+      "path": "lib/therapyMasterContract.cjs",
+      "sha256": "55abfbadd980766a9988561afbfc77942197cb05157977186cf026ce5960a6c6"
+    },
+    {
+      "path": "middlewares/auth.middleware.js",
+      "sha256": "5ffba1399dfaaa36eb313c6605702f3a4fed4f3cbc97a38eb0ff1e4e5cd6c676"
+    },
+    {
+      "path": "routes/auth.routes.js",
+      "sha256": "44f72cc37b337a682d366918304ea380c66ecd43a329981f631be5375f9403aa"
+    },
+    {
+      "path": "services/assignmentTransaction.js",
+      "sha256": "cbfa52d746ea51e1fc6afea85c3661f57674c4280a8dffec08f40fe319915f55"
+    },
+    {
+      "path": "services/emailService.js",
+      "sha256": "bdb80ab399724792e2ef13f1ce0f380ac7e4cec16160142d2968d9706e4bebfd"
+    },
+    {
+      "path": "services/emailVerification.js",
+      "sha256": "a8c07a72853c76af855b141b707364d3d86b92868faa0d83aff9aeacbfd63342"
+    },
+    {
+      "path": "services/identityLock.js",
+      "sha256": "b36615d412add7c34f3ce7d8666e74bd31105b07d00205532a2b4df1ec565049"
+    },
+    {
+      "path": "services/locationCatalog.js",
+      "sha256": "91f7cdca5dad595e9564b49f67a970d46ec3f3a351b626810eca404fa3dcb505"
+    },
+    {
+      "path": "services/locationRedis.js",
+      "sha256": "cd53cd9299c82ab1f4f3eee36410919e8ec66423c0871c817d35b4f3b4cd67fa"
+    },
+    {
+      "path": "services/onboardingGateway.js",
+      "sha256": "2bc878202a2fd4eb98a0109dcc37ee8d17e7d80764fd1825c50699da6e55b32d"
+    },
+    {
+      "path": "services/phase1AssignmentActor.js",
+      "sha256": "e8b4f78b1bdddc8aa894e98dbc9093b60ea26fbe8da3bd6ef8e8307d417f4e63"
+    },
+    {
+      "path": "services/phase1AssignmentProtocol.js",
+      "sha256": "16fb2863a18e57c6bdf4c75e1101254e9d4791981620cad705fa50c8801ba671"
+    },
+    {
+      "path": "services/phase1AssignmentReadiness.js",
+      "sha256": "b5fd36e1c28bde10f74d98554b84246cd1c86fe5bca7543551ed576e75f2769a"
+    },
+    {
+      "path": "services/phase1AssignmentRuntime.js",
+      "sha256": "77a222e623e2918c25a698845137478d5f129459200f9f9a374f5fc8a7aa2aaf"
+    },
+    {
+      "path": "services/phase1ChildChatCore.js",
+      "sha256": "02e923d6cd765aabb325efd30fedd71b516f65fbd8f183eabc6f31c3c6274bff"
+    },
+    {
+      "path": "services/phase1Composition.js",
+      "sha256": "96a2409085a4707cdb37bee9afb709f0bbe97e462c5ac229b0b04229906d8c97"
+    },
+    {
+      "path": "services/sessionVersion.js",
+      "sha256": "2d3b914d5cc59756cdef7df3c18d4ea443c0559d08cc9d0680a951cda24a5e69"
+    },
+    {
+      "path": "services/subscriptionValidity.js",
+      "sha256": "2b9c04b393d56769b617af7443dff35eaa5f6ca619ae317a5a61cc4d1b54baab"
+    },
+    {
+      "path": "services/therapistAssignmentCapacity.js",
+      "sha256": "8d668f2e129d54842677ca995d5ab905e29912e925ab98c61ab4cd90704cc4be"
+    },
+    {
+      "path": "services/therapyAssignmentReader.js",
+      "sha256": "648ac386e7320577c6adaca47c3f689670e083b21ce524cbff26b5df8a1679f9"
+    },
+    {
+      "path": "test/automatic-resume.test.js",
+      "sha256": "01353e3553548d13e59e1cc332280d5b1f1e629a33155630e1df76a45a4cbc02"
+    },
+    {
+      "path": "test/location-catalog.test.js",
+      "sha256": "3d66ea27eb387c66c4c13224648826db50644cfc0e71d4fc228d4ce412626d70"
+    },
+    {
+      "path": "test/location-redis.test.js",
+      "sha256": "57b02edfd8561d431cab300a3fc27a7e9ee434ae3fa82746d89bc09ea3090514"
+    },
+    {
+      "path": "test/location.fixture.js",
+      "sha256": "60cb2f9ccaee95f4f10423f4b39c4a9ca51aa6397f75c95fcd8012a9ab4656e5"
+    },
+    {
+      "path": "test/location.test.js",
+      "sha256": "7fdc02ae7bc23d8dbe33d5b8dbbb12e1ae427850bd9c58fec7a21f6125d7079b"
+    },
+    {
+      "path": "test/onboarding-location.test.js",
+      "sha256": "c0d820b037c4a781b166353f42201fc0bdc67d4b61b674e7165969cccc2d0051"
+    },
+    {
+      "path": "test/profile-section-ownership.test.js",
+      "sha256": "6ea561ebcbfe50315baaaeaaf4741bd7897279dd18ff5f470685263c96bbff02"
+    },
+    {
+      "path": "test/registration-location.test.js",
+      "sha256": "0c12a1d719da07849666eb8ae1435aad3ed3e8f72c0a1ffc30920794c565d7e7"
+    },
+    {
+      "path": "test/verification-helper-independent.test.js",
+      "sha256": "29a3e2f72d0f2b041ce39b8eef2f1ba48e73e36c14d0c0beb792ffc471e007af"
+    },
+    {
+      "path": "test/verification-repair-independent.test.js",
+      "sha256": "718ea6c00d0b00b31dc2cd34963c577baf4bd74cdc82e92d97ae40ea5ee546ef"
+    },
+    {
+      "path": "test/verification-test-loader.js",
+      "sha256": "2f4bf7a32c20fef1c8556a19cefdb8971422b46a36db045b02a613ceae569ff6"
+    },
+    {
+      "path": "utils/age.js",
+      "sha256": "3d95fd041ce29b42fc687894e763f93d45fa9ec5b07f0f8d8e09055475dbde04"
+    },
+    {
+      "path": "utils/codeGenerator.js",
+      "sha256": "079a41521010a0e7319b5becce6089dca73444c516e5dba9614fe71ee5ba093f"
+    },
+    {
+      "path": "utils/profileOnboardingState.js",
+      "sha256": "deb9f49e62383a906ec0211579a5fc1feba2fbb0fdb33eed6cec4dcec52d1e9c"
+    },
+    {
+      "path": "utils/therapyOutcome.js",
+      "sha256": "8b356f6bd55187c9e3aa153bd7b5e32ddc52c0a38106b7fd53900ed19173e5e0"
+    },
+    {
+      "path": "docs/legacy/Jenkinsfile.reference",
+      "sha256": "64a98d876eb409799fb66784b169c9bf84f429d6fc6321c6f39c56ad23553b62"
+    },
+    {
+      "path": "docs/legacy/README.original.md",
+      "sha256": "f152f634b3773880e36e4daa5090691cd5136e396dbe85178e109586a88b92e0"
+    },
+    {
+      "path": "assignmentPhase1/backend/adminAssignmentDirectory.js",
+      "sha256": "39863e564f04b7bbf747598e94e5c4ddddb20ae2c773025d58485861c1c3e9ac"
+    },
+    {
+      "path": "assignmentPhase1/staged-assignment-api/assignmentApi.cjs",
+      "sha256": "27d27392891e093c6ef802a02f97acacf1c51d1e8e41fa4efbeaac3312e4937a"
+    },
+    {
+      "path": "assignmentPhase1/staged-assignment-api/isolatedRouter.cjs",
+      "sha256": "006258cb3cb70470ec26b739b4ed18e65799c35edf47119a1e1fd8525eda29da"
+    },
+    {
+      "path": "assignmentPhase1/staged-child-chat/childChatCore.cjs",
+      "sha256": "02e923d6cd765aabb325efd30fedd71b516f65fbd8f183eabc6f31c3c6274bff"
+    },
+    {
+      "path": "assignmentPhase1/staged-child-chat-api/childChatApi.cjs",
+      "sha256": "4c08acb9ab549573732b1cbe8b7dafded590b88e6df1ea1b5b4aafb28bfffcda"
+    },
+    {
+      "path": "assignmentPhase1/staged-child-chat-api/isolatedRouter.cjs",
+      "sha256": "33a22bfd5cf397f308180548002e3e0b36fda80a0d6872eca602f3c0e620033c"
+    },
+    {
+      "path": "assignmentPhase1/staged-child-chat-api/legacyIsolation.cjs",
+      "sha256": "f49e99c7f869eeb04a51e1cb5606d9b1e93a3e78935d47e46f443d201cabd713"
+    },
+    {
+      "path": "assignmentPhase1/staged-legacy-chat-http/lockLegacyContext.cjs",
+      "sha256": "14f11c4a00ca4f32c2ba72d20129afa0e2e08eac5e67b17057e551a712abd51b"
+    },
+    {
+      "path": "assignmentPhase1/staged-legacy-continuity/isolatedRouter.cjs",
+      "sha256": "b9dce4b0748b6e858653709884ffdd3fa6709884ae340d9638893b89b3ee524a"
+    },
+    {
+      "path": "assignmentPhase1/staged-legacy-continuity/legacyContinuity.cjs",
+      "sha256": "f9b2760d9140e80ff789eed7a113047aa8a812af1f6aafd8e71f1c428b2abe0e"
+    },
+    {
+      "path": "assignmentPhase1/staged-legacy-continuity/legacyPublicAttachmentStore.cjs",
+      "sha256": "1e99639f0f1fecc16683bad6f8f79718e861816770a4621564bbe6f7c42fd53e"
+    },
+    {
+      "path": "assignmentPhase1/staged-legacy-continuity/metadata.cjs",
+      "sha256": "5906dbb06c80d08f2eeb1b1af261e3149e9fbaabfb682f3c9fa8931afb9eab4a"
+    },
+    {
+      "path": "assignmentPhase1/staged-legacy-history/isolatedRouter.cjs",
+      "sha256": "5116ce60b1f9a280cacb0f2ac757d0acd263d295d4f214ecff4a6010e79c004b"
+    },
+    {
+      "path": "assignmentPhase1/staged-legacy-history/legacyHistory.cjs",
+      "sha256": "7b58c4ae2063fbd8ff3984c86b34e138dee23584e96b70e6ab9d9487ac050329"
+    },
+    {
+      "path": "assignmentPhase1/staged-legacy-history/redactLegacyText.cjs",
+      "sha256": "bd4cf7dbf44a21b32b35e0a3bda7533c7c8a74dbd479eb3425ec0a16545f7b29"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-host/cohort.cjs",
+      "sha256": "722da32fcec6ca2e25c4cf62ee3b914851f4a93fd0367500e0f66759c5bea0f6"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-host/currentSession.cjs",
+      "sha256": "e802aaa9df5858e4a737ec978dfba7767e68d438c0ee320f4e4e44bd6bea4d69"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-host/host.cjs",
+      "sha256": "49e137a02b356ce9d854b9458588e1bf65f7b72c100517c626142c6e2be71ad2"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-host/preflight.cjs",
+      "sha256": "f9de5347a0cf8daaf8094f6d4bbe8e363634d5aada9c19d2e3378671688ecdcd"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-host/preloader.cjs",
+      "sha256": "239cf74c847507c12cc52b7a76c51bd4211ed5924977f59e396e5cc47333d6a1"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-host/runtimeEntry.cjs",
+      "sha256": "2a83517b35e19891793bd8fd92c5fcc2b0e5398d2b5a38a35becfb95def4ca00"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-host/socketHost.cjs",
+      "sha256": "d31bd7131546d9f50566a2298c740a85b6c0b6c3047666e688e546aa14e4292c"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-writers/auditSchema.cjs",
+      "sha256": "83e725b73c93427d5a89ba3b1e1ce49c118365807abe318ccf4a24591a7d8a8e"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-writers/phase1AssignmentActor.cjs",
+      "sha256": "e8b4f78b1bdddc8aa894e98dbc9093b60ea26fbe8da3bd6ef8e8307d417f4e63"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-writers/phase1AssignmentProtocol.cjs",
+      "sha256": "8355447b90b8ab954c1774a647052e6b0a2478187286da9f1822cc3e72ce2615"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-writers/phase1Composition.cjs",
+      "sha256": "c830c320f03b85a3ccd8dd50802c904ad1764c9b60b1f75872e473394f912a97"
+    },
+    {
+      "path": "assignmentPhase1/staged-phase1-writers/sqlCheckComparison.cjs",
+      "sha256": "ca6ecad7a2eab3a84c0d8154999bab02164796d82ac432bb0455f78cd2a9335a"
+    },
+    {
+      "path": "assignmentPhase1/staged-private-attachments/privateAttachmentReader.cjs",
+      "sha256": "263c54b53f81e9915782d83ef6415c3f7b6eb815b175cdbc09127ba8d0c7b8ce"
+    },
+    {
+      "path": "assignmentPhase1/staged-private-attachments/privateAttachmentStore.cjs",
+      "sha256": "e2707f57a9e70c35aec9333251d8b443109361645f9ee945363e79c878fc9f29"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-attachments/attachmentPolicy.cjs",
+      "sha256": "f22a5eb927a00cf7601d3fea12284d26141d6348fb33528dee452cbf0524c79f"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-attachments/boundedMultipart.cjs",
+      "sha256": "8ef98b650d8ae1566ddd9f62d1344f105f999af515294a2bbc3d2358be359f3c"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-attachments/createAttachmentChat.cjs",
+      "sha256": "035444fe61cff8edfab7208f1ffbe5170af60fb13853a72b6deaff52fc374899"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-attachments/scopedAttachmentUpload.cjs",
+      "sha256": "a5678a2f638957bb1b12b1f7258eec1f2e1b7d4eb3ab07c11154611c71c14463"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-calls/currentRelationshipCallPolicy.cjs",
+      "sha256": "0ebb8a6c8e5ae954314618e96c4aa3fbecc794ee03d83872a77ae6d014723cdc"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-calls/existingTurnIceProvider.cjs",
+      "sha256": "14daa57edfc7a7efc43186a72f070f35780baa4fbf8fcf45638b1a3e5cbc1b3e"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-calls/legacySocketRetirement.cjs",
+      "sha256": "581d3658b402b15a9597a0517f2bbb504a03c7f4bd4a895e86f3c9670b623e5f"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-calls/scopedCallHttpBridge.cjs",
+      "sha256": "5235284d3f757389cfff9e548b1f4db1e8c4721c6233fb9f86a6521c32c6a7fb"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-calls/scopedCallService.cjs",
+      "sha256": "fdfb385074c32dd57c137bebbb2c00675b2cd36a45adf25379340426d1fb1b9d"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-calls/scopedNamespace.cjs",
+      "sha256": "949947d2ab8fcc76ab354232b9a746937b37e86fa235546555a552eeb4708b5a"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-calls/scopedSocketCoordinator.cjs",
+      "sha256": "df871e8c1f02f34d99f1b2e2152364e06297e70357316088d5fbceb394fb1008"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-chat-notifications/delivery.cjs",
+      "sha256": "f56f8194f236a67df5fd8d95d2c95193c309c073c78f346155419800a0a82eae"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-chat-notifications/httpBridge.cjs",
+      "sha256": "ab10e9c2764b5368c1d72a7ff1a03b9345733a0eb284881adcb1b05f3e553bda"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-chat-notifications/inboxVisibility.cjs",
+      "sha256": "a20bcf58cb5747ad86da106cc63f4002ec5634262b9e4b62d8cc7def1a9d5d85"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-chat-notifications/materialize.cjs",
+      "sha256": "7c661c663255ec10971d475a580b8df357ae11a2af83e4738c54dc9347401d47"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-chat-notifications/scopePolicy.cjs",
+      "sha256": "a40bd6abd53f003defe2cb939156d5953e169852b616ebaf17bd4ab77afd1f10"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-chat-notifications/socketDelivery.cjs",
+      "sha256": "0045111324cb103cdfc79fd95e3f9e92adaba47df7554fa40839ae8aad1e7ebc"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meeting-notifications/delivery.cjs",
+      "sha256": "f4e6761c6da2bf41fed4195fd0a190993598488483b7fb6e7cb84a9499f3d884"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meeting-notifications/httpBridge.cjs",
+      "sha256": "29aceb31cac7df38f35b9eeef1b530ad5e72c8998cf1aa76b68b73cbb3030721"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meeting-notifications/inboxVisibility.cjs",
+      "sha256": "2a5984a2088bc82c69614f715f3d23fc89ffc0fe0ef0304311f3b1cabf76627e"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meeting-notifications/legacyEligibility.cjs",
+      "sha256": "de7cd64978ad76ede14069946fed103e64ffe5d3a59aac810be7ba88ae573d19"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meeting-notifications/materialize.cjs",
+      "sha256": "c9906a55f1574ba15ac244fa04c5cd76678effbbbc2a601cacbccd63afd593a3"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meeting-notifications/scopePolicy.cjs",
+      "sha256": "3fc160c807fb5b5149c36b60600b376f72bc961eda846e10be5346fc0147ed3a"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meeting-notifications/socketDelivery.cjs",
+      "sha256": "162053cffd5b95635ff81a6caa38082031dac9a1fb3edf370b2ba6224e8a99b0"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meetings/existingMeetingVideoPolicy.cjs",
+      "sha256": "eb375b271367ff6212d7c962f0b20023509c0d4c5e9ae46b8275121cf4067593"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meetings/isolatedMeetingRouter.cjs",
+      "sha256": "559ac5757f47e3186debaf589539534fd880de6b0f4cdcab18f42f7ff61e5520"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meetings/meetingNotificationPolicy.cjs",
+      "sha256": "0e0c23b5de0463c2e220f7580cea88aa5ee12ec9a895daf196cb976b2b9f711a"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-meetings/scopedMeetingApi.cjs",
+      "sha256": "250d50c27bdfdf87dc54c816b68f4e111d641413b21316345ca8d9d751f83d98"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-push/guardedLegacyOutbox.cjs",
+      "sha256": "9122719d84386e5d02764d0e0924672255fccc88a9a051e55d77b8a39de3e5bb"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-push/legacyNotificationGuard.cjs",
+      "sha256": "417042d01611b1e68c2ef63f0a42ffbdce26e1ccbb4b2132687153946578d964"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-push/legacyOutboxHost.cjs",
+      "sha256": "0b8382b263820221f9a9022136dc18ae15310964409c9656bff591c983f8e8eb"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-push/redisDeviceStore.cjs",
+      "sha256": "5f8c062adc8ac904403dd09cc983cf362905bc7bb57bd2faf40b696cf1a0563f"
+    },
+    {
+      "path": "assignmentPhase1/staged-scoped-push/scopedPush.cjs",
+      "sha256": "924cb4bd9da05fb16ffec132e6dbbd5f68b66cee7c5aa965225d1ec11a24d085"
+    },
+    {
+      "path": "assignmentPhase1/staged-write/adminAssignmentWrite.js",
+      "sha256": "49ad65b69beaf1e7b926c672e132e17c4c8a707f663e8ef1a2002a4d73233c41"
+    },
+    {
+      "path": "assignmentPhase1/staged-write/assignmentTransaction.js",
+      "sha256": "982cb564046612f707ab75309f457416a521d7946cf311dae06651091a5a7efc"
+    },
+    {
+      "path": "assignmentPhase1/staged-writer-protocol/review-fixtures-NONINSTALLABLE/api1/services/therapistAssignmentCapacity.js",
+      "sha256": "fb64a9c28c5341595c5854dfcbc5794c51ee9d7f34812893cd4c21dc4561fe3c"
+    }
+  ],
+  "excluded": [
+    "real environment files and credentials",
+    "dependencies",
+    "logs and deployment metadata",
+    "active Jenkinsfile",
+    "database dumps"
+  ],
+  "productionChanged": false
+}
