@@ -17,3 +17,30 @@ No copiar evidencia productiva como si validara otro entorno. El arranque tambi�
 Se preservó el código desplegado. `.env.example` fue regenerado sin valores reales. Se conservaron documentación y pruebas históricas útiles, y el Jenkinsfile de producción se guardó solo como referencia inactiva en `docs/production-baseline-20261112/`.
 
 Se comprobó sintaxis con `node --check`, que no inicia servidores. No se ejecutó la aplicación, no se contactaron bases de datos ni proveedores y no se probaron registros, mensajes o pagos. El resultado detallado está en `syntax-check.json`. Las pruebas de integración y la configuración externa siguen pendientes.
+
+## Error `EXPLICIT_PHASE1_CONFIG_REQUIRED` en Windows
+
+`node server` y `npm start` sin argumentos no seleccionan el archivo externo requerido. No es un error de Express ni se corrige cambiando Node. Este proyecto declara Node 22.x; usar esa versión para reproducir el entorno soportado.
+
+El siguiente comando es válido **solo cuando ya existe una configuración Phase1 validada para la base de datos y los servicios de desarrollo**. La ruta es un ejemplo: reemplazarla por el archivo real, no por un archivo de producción.
+
+```powershell
+$config = (Resolve-Path -LiteralPath 'D:\AutismoAmigo-local\phase1\config.local.json' -ErrorAction Stop).Path
+node .\server.js --phase1-config $config
+# Alternativa equivalente:
+# npm start -- --phase1-config $config
+```
+
+La configuración NO se obtiene copiando `.env.example`. `.env` define conexiones; `--phase1-config` selecciona el contrato de integridad y activación. Si el archivo todavía no existe, el entorno local está pendiente de preparación y el comando anterior no lo crea.
+
+Antes del arranque se deben validar recursos aislados de desarrollo: MySQL con su esquema/índices/restricciones Phase1, cobertura de cohortes coherente con `releaseDigest`, Redis y los servicios de comunicaciones habilitados. El JSON debe contener `version`, `releaseDigest`, `apps.login.files` (inventario SHA-256 de esta versión) y evidencia real de las comprobaciones exigidas por `assignmentPhase1/staged-phase1-host/preflight.cjs`. No marcar indicadores como verdaderos para omitir pruebas, no reutilizar evidencia productiva y no comentar `configureHost` o `verifyGlobal`.
+
+Diagnóstico de errores posteriores:
+
+- `ABSOLUTE_PHASE1_CONFIG_REQUIRED`: la ruta no es absoluta.
+- `ENOENT`: la ruta seleccionada no existe.
+- `PHASE1_ACTIVATION_EVIDENCE_INCOMPLETE` / `PHASE1_CUTOVER_EVIDENCE_INCOMPLETE`: faltan comprobaciones del entorno.
+- `INSTALLED_RELEASE_HASH_MISMATCH`: el inventario no corresponde a los archivos locales. Revisar la versión, no omitir la verificación.
+- `PHASE1_SCHEMA_STRUCTURAL_SUBSET_FAILED`: la base seleccionada no cumple el subconjunto de esquema requerido.
+
+El arranque completo y la integración local requieren esos recursos; esta guía no afirma que hayan sido provisionados. Nunca apuntar el checkout local a producción para evitar estos errores.
