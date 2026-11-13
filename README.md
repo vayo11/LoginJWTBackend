@@ -44,3 +44,22 @@ Diagnóstico de errores posteriores:
 - `PHASE1_SCHEMA_STRUCTURAL_SUBSET_FAILED`: la base seleccionada no cumple el subconjunto de esquema requerido.
 
 El arranque completo y la integración local requieren esos recursos; esta guía no afirma que hayan sido provisionados. Nunca apuntar el checkout local a producción para evitar estos errores.
+
+## Diagnóstico local limitado (sin activar Phase1)
+
+Existe un entrypoint separado para comprobar credenciales de una cuenta **activa y verificada** de desarrollo. No sustituye el sistema completo ni hace compatibles los tokens con otros backends. No inicia registro/onboarding, no envía correos, no accede a almacenamiento, no activa asignaciones, chat ni pagos. Las demás rutas devuelven 503. `server.js` y todos los controles Phase1 permanecen intactos.
+
+Preparar un archivo privado fuera de Git con `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` y opcional `LOCAL_PORT=5050`. Solo se acepta localhost/127.0.0.1 o el servidor Dev `devautismoamigo11.mysql.database.azure.com` con base `autismoamigodev`. **No usar túneles locales a producción.** El archivo se analiza sin cargar `.env` ni heredar conexiones externas. Azure Dev usa verificación TLS. No publicar el archivo privado.
+
+Desde la raíz del checkout, con dependencias instaladas:
+
+```powershell
+npm ci --ignore-scripts
+$env:NODE_ENV = 'development'
+$localEnv = (Resolve-Path -LiteralPath 'D:\AutismoAmigo-local\.env.local-only' -ErrorAction Stop).Path
+node .\scripts\start-local-dev.cjs --local-only --local-env $localEnv
+```
+
+La ruta anterior es un ejemplo: usar el archivo privado preparado para el equipo. Escucha únicamente en `127.0.0.1:5050`; admite orígenes HTTP locales. Endpoints: `GET /health`, `POST /api/auth/login` (JSON email/password), `GET /api/auth/me` (Bearer del login local). Rechaza cuentas pendientes y no reanuda verificación. Solo ejecuta SELECT; no escribe usuarios. El token tiene audiencia local, caduca en 15 minutos y deja de funcionar al reiniciar. No se usa `JWT_SECRET` compartido. No conectar este token a las APIs productivas ni presentarlo como una sesión funcional del frontend completo.
+
+Prueba focalizada: HTTP con Express/bcrypt/JWT reales y pool sintético, validando login/me, rechazo de contraseña incorrecta y cuenta pendiente/deshabilitada, ausencia de contraseña en respuestas, rutas de escritura 503 y rechazo de Host/Origin externos. Esta prueba no certifica el stack completo de desarrollo.
