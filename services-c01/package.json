@@ -1,0 +1,13 @@
+{
+  "name": "autismo-amigo-c01-local",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "identity": "node --env-file=.env.identity src/main.mjs identity",
+    "access": "node --env-file=.env.access src/main.mjs access",
+    "test": "node --test"
+  },
+  "dependencies": { "jose": "6.2.19" }
+}
